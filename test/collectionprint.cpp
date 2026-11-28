@@ -496,6 +496,9 @@ static bool setUtf8CType() {
 	const char	*names[]={
 		"C.UTF-8","C.utf8","en_US.UTF-8","en_US.utf8",
 	#ifdef _WIN32
+		// The Visual Studio 2013 runtime accepts no UTF-8 locale
+		// name, so these checks skip on Windows built with it.
+		// This name is kept for newer runtimes.
 		".UTF8",
 	#endif
 		NULL
