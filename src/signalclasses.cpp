@@ -373,8 +373,7 @@ bool signalmanager::ignoreSignals(signalset *sset) {
 	#if defined(RUDIMENTS_HAVE_SETCONSOLECTRLHANDLER) || \
 		defined(RUDIMENTS_HAVE_SETUNHANDLEDEXCEPTIONFILTER)
 		#ifdef RUDIMENTS_HAVE_CREATETIMERQUEUETIMER
-			// block or unblock SIGALRM, and deliver an alarm
-			// that came in while it was blocked
+			// block or unblock SIGALRM
 			if (sset->getSignalIsInSet(SIGALRM)) {
 				InterlockedExchange(
 					&signalhandlerprivate::_alarmblocked,1);
@@ -382,7 +381,8 @@ bool signalmanager::ignoreSignals(signalset *sset) {
 				InterlockedExchange(
 					&signalhandlerprivate::_alarmblocked,0);
 				if (InterlockedExchange(
-					&signalhandlerprivate::_alarmpending,0)) {
+					&signalhandlerprivate::_alarmpending,
+					0)) {
 					signalhandlerprivate::_alarmAction();
 				}
 			}
@@ -558,16 +558,17 @@ bool signalhandler::handleSignal(int32_t signum, signalhandler *oldhandler) {
 	#if defined(RUDIMENTS_HAVE_SETCONSOLECTRLHANDLER) || \
 		defined(RUDIMENTS_HAVE_SETUNHANDLEDEXCEPTIONFILTER)
 		#ifdef RUDIMENTS_HAVE_CREATETIMERQUEUETIMER
-		if (signum==SIGALRM) {
-			// copy the handler, and return the previous one
-			void	(*prev)(int32_t)=
+			if (signum==SIGALRM) {
+				// copy handler, return previous
+				void	(*prev)(int32_t)=
 					signalhandlerprivate::_alarmhandler;
-			signalhandlerprivate::_alarmhandler=pvt->_handler;
-			if (oldhandler) {
-				oldhandler->pvt->_handler=prev;
+				signalhandlerprivate::_alarmhandler=
+						pvt->_handler;
+				if (oldhandler) {
+					oldhandler->pvt->_handler=prev;
+				}
+				return true;
 			}
-			return true;
-		}
 		#endif
 		if (oldhandler) {
 			// FIXME: set this somehow
