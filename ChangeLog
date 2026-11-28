@@ -429,7 +429,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   not seed CryptGenRandom
 - fixed the file test memory map, lock and sparse file probe checks on
   Windows
-- fixed the filesystem test mount point case on Windows
+- fixed filesystem::getMountPoint() returning the drive letter in the path's
+  case on Windows after open by name; it is now always upper case
 - fixed the Windows library to build sha512, aes192, aes256, singledes and tripledes
 - fixed the Windows test Makefile to copy pr.cgi.exe to app1/app2
 - fixed process::wait() exit status and handle inheritance on Windows

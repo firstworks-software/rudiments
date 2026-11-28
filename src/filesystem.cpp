@@ -7,6 +7,7 @@
 #include <rudiments/process.h>
 #include <rudiments/error.h>
 #include <rudiments/charstring.h>
+#include <rudiments/character.h>
 #include <rudiments/sys.h>
 #ifdef RUDIMENTS_HAVE_WINDOWS_GETDISKFREESPACE
 	#include <rudiments/filedescriptor.h>
@@ -140,6 +141,7 @@ bool filesystem::open(const char *path) {
 		CHAR	*ptr;
 		DWORD	len=GetFullPathName(path,MAX_PATH,pvt->_volume,&ptr);
 		if (len>=3 && pvt->_volume[1]==':' && pvt->_volume[2]=='\\') {
+			pvt->_volume[0]=character::upper(pvt->_volume[0]);
 			pvt->_volume[3]='\0';
 		}
 		return getCurrentProperties();
