@@ -589,6 +589,9 @@ static bool setUtf8CType() {
 	const char	*names[]={
 		"C.UTF-8","C.utf8","en_US.UTF-8","en_US.utf8",
 	#ifdef _WIN32
+		// The Visual Studio 2013 runtime accepts no UTF-8 locale
+		// name, so Windows built with it falls back to a double-byte
+		// code page below. This name is kept for newer runtimes.
 		".UTF8",
 	#endif
 		NULL
@@ -599,6 +602,19 @@ static bool setUtf8CType() {
 		}
 	}
 	return false;
+}
+
+// set a locale that rejects a byte that is not valid text, if the host has one
+static bool setBadByteCType() {
+	if (setUtf8CType()) {
+		return true;
+	}
+	#ifdef _WIN32
+	// a double-byte code page rejects the byte as UTF-8 does
+	return locale::setCType(".932");
+	#else
+	return false;
+	#endif
 }
 
 // printf() on file descriptors that shorten or fail their writes
@@ -641,8 +657,8 @@ static void printfErrorTests() {
 		}
 
 		// buffered, a wide format that cannot be converted
-		bool	utf8=setUtf8CType();
-		if (!utf8) {
+		bool	strict=setBadByteCType();
+		if (!strict) {
 			stdoutput.printf("no UTF-8 locale available, "
 					"running in the C locale\n");
 		}
@@ -660,7 +676,7 @@ static void printfErrorTests() {
 		if (result==-1) {
 			test("buffered wide printf(), bad format",
 				pipeHolds(&readfd,&writefd,""));
-		} else if (utf8) {
+		} else if (strict) {
 			test("buffered wide printf(), bad format",false);
 		} else {
 			stdoutput.printf("buffered wide printf(), bad "
@@ -744,8 +760,8 @@ static void printfErrorTests() {
 
 	// unbuffered, a wide format that cannot be converted
 	if (wcharstring::supportsPrintf()) {
-		bool	utf8=setUtf8CType();
-		if (!utf8) {
+		bool	strict=setBadByteCType();
+		if (!strict) {
 			stdoutput.printf("no UTF-8 locale available, "
 					"running in the C locale\n");
 		}
@@ -760,7 +776,7 @@ static void printfErrorTests() {
 		#endif
 		if (result==-1) {
 			test("unbuffered wide printf(), bad format",true);
-		} else if (utf8) {
+		} else if (strict) {
 			test("unbuffered wide printf(), bad format",false);
 		} else {
 			stdoutput.printf("unbuffered wide printf(), bad "
@@ -797,17 +813,27 @@ static void printfErrorTests() {
 			test("buffered wide printf(), null, pipe holds it",
 				pipeHolds(&readfd,&writefd,"a\0b",3));
 		}
-		if (setUtf8CType()) {
+		const wchar_t	*wide=L"\x00e9";
+		const char	*narrow="h\xc3\xa9llo|\0|x";
+		bool		multibyte=setUtf8CType();
+		#ifdef _WIN32
+		// a character that takes 2 bytes in a double-byte code page
+		if (!multibyte && locale::setCType(".932")) {
+			wide=L"\x3042";
+			narrow="h\x82\xa0llo|\0|x";
+			multibyte=true;
+		}
+		#endif
+		if (multibyte) {
 			filedescriptor	readfd;
 			failfd		writefd(0);
 			test("multibyte null, create pipe",
 				filedescriptor::createPipe(&readfd,&writefd));
 			test("multibyte wide printf(), null",
 				writefd.printf(L"h%lsllo|%lc|x",
-						L"\x00e9",nul)==10);
+						wide,nul)==10);
 			test("multibyte wide printf(), null, pipe holds it",
-				pipeHolds(&readfd,&writefd,
-						"h\xc3\xa9llo|\0|x",10));
+				pipeHolds(&readfd,&writefd,narrow,10));
 		} else {
 			stdoutput.printf("no UTF-8 locale available, "
 				"multibyte wide printf(), null, skipped\n");
@@ -3779,6 +3805,9 @@ static void unsetBufferingFifoTests() {
 	char		data[100];
 	unsetBufferingCreate(data,sizeof(data));
 	file::remove(fifofile);
+	// createFifo() fails on Windows, and a pipe is no stand-in: it has
+	// two one-way descriptors, and _lseeki64() on one succeeds with 0
+	// instead of failing, so the descriptor is not unseekable.
 	if (!file::createFifo(fifofile,
 			permissions::parsePermString("rw-rw----"))) {
 		stdoutput.printf("fifos not supported\n");

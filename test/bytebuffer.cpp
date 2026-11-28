@@ -648,6 +648,9 @@ static bool setUtf8CType() {
 	const char	*names[]={
 		"C.UTF-8","C.utf8","en_US.UTF-8","en_US.utf8",
 	#ifdef _WIN32
+		// The Visual Studio 2013 runtime accepts no UTF-8 locale
+		// name, so Windows built with it falls back to a double-byte
+		// code page below. This name is kept for newer runtimes.
 		".UTF8",
 	#endif
 		NULL
@@ -658,6 +661,19 @@ static bool setUtf8CType() {
 		}
 	}
 	return false;
+}
+
+// set a locale that rejects a byte that is not valid text, if the host has one
+static bool setBadByteCType() {
+	if (setUtf8CType()) {
+		return true;
+	}
+	#ifdef _WIN32
+	// a double-byte code page rejects the byte as UTF-8 does
+	return locale::setCType(".932");
+	#else
+	return false;
+	#endif
 }
 
 // printf() on a buffer that shortens or fails its writes
@@ -697,8 +713,8 @@ static void testPrintfErrors() {
 
 	// wide format that cannot be converted, writes nothing
 	if (wcharstring::supportsPrintf()) {
-		bool	utf8=setUtf8CType();
-		if (!utf8) {
+		bool	strict=setBadByteCType();
+		if (!strict) {
 			stdoutput.printf("no UTF-8 locale available, "
 					"running in the C locale\n");
 		}
@@ -711,7 +727,7 @@ static void testPrintfErrors() {
 		if (result==RESULT_ERROR) {
 			test("wide printf(), bad format",
 				fb.getSize()==0 && fb.writes==0);
-		} else if (utf8) {
+		} else if (strict) {
 			test("wide printf(), bad format",false);
 		} else {
 			stdoutput.printf("wide printf(), bad format "

@@ -29,6 +29,24 @@ static ssize_t vaPrintf(ucs2_t *buffer, size_t len, ucs2_t **bufp,
 	return result;
 }
 
+// set a German numeric locale, if the host has one
+static bool setGermanNumeric() {
+	const char	*names[]={
+		"de_DE.utf8",
+	#ifdef _WIN32
+		// the Visual Studio 2013 runtime rejects the de_DE names
+		"German_Germany.1252",
+	#endif
+		NULL
+	};
+	for (const char **name=names; *name; name++) {
+		if (locale::setNumeric(*name)) {
+			return true;
+		}
+	}
+	return false;
+}
+
 // returns an exact-size copy of the ASCII string "str"; NULL stays NULL
 static ucs2_t *emptyPatternCopy(const char *str) {
 	return (str)?ucs2charstring::duplicate(str):NULL;
@@ -2911,7 +2929,7 @@ unimplemented...
 	// locale uses another one
 	stdoutput.printf("convertToFloatC...\n");
 	ucs2_t	*comma=ucs2charstring::duplicate("1,5");
-	if (locale::setNumeric("de_DE.utf8") &&
+	if (setGermanNumeric() &&
 		ucs2charstring::convertToFloat(comma)==1.5) {
 		test("convertToFloatC 1.5",floatC("1.5")==1.5);
 		test("convertToFloatC -0.5",floatC("-0.5")==-0.5);
@@ -2948,8 +2966,12 @@ unimplemented...
 		test("convertToFloatC 300 characters",
 			floatC(longstr)==expected);
 	} else {
+		#ifdef _WIN32
+		stdoutput.printf("German locale not available, skipped\n");
+		#else
 		stdoutput.printf("de_DE.utf8 locale not available, "
 					"skipped\n");
+		#endif
 	}
 	locale::setNumeric("C");
 	delete[] comma;

@@ -30,12 +30,46 @@ static bool setUtf8CType() {
 	const char	*names[]={
 		"C.UTF-8","C.utf8","en_US.UTF-8","en_US.utf8",
 	#ifdef _WIN32
+		// The Visual Studio 2013 runtime accepts no UTF-8 locale
+		// name, so Windows built with it falls back to a double-byte
+		// code page below. This name is kept for newer runtimes.
 		".UTF8",
 	#endif
 		NULL
 	};
 	for (const char **name=names; *name; name++) {
 		if (locale::setCType(*name)) {
+			return true;
+		}
+	}
+	return false;
+}
+
+// set a locale that rejects a byte that is not valid text, if the host has one
+static bool setBadByteCType() {
+	if (setUtf8CType()) {
+		return true;
+	}
+	#ifdef _WIN32
+	// a double-byte code page rejects the byte as UTF-8 does
+	return locale::setCType(".932");
+	#else
+	return false;
+	#endif
+}
+
+// set a German numeric locale, if the host has one
+static bool setGermanNumeric() {
+	const char	*names[]={
+		"de_DE.utf8",
+	#ifdef _WIN32
+		// the Visual Studio 2013 runtime rejects the de_DE names
+		"German_Germany.1252",
+	#endif
+		NULL
+	};
+	for (const char **name=names; *name; name++) {
+		if (locale::setNumeric(*name)) {
 			return true;
 		}
 	}
@@ -1075,8 +1109,8 @@ int main(int argc, const char **argv) {
 		// a format that cannot be converted fails instead of looping;
 		// an alarm turns a hang into a failure
 		signalmanager::alarm(60);
-		bool	utf8=setUtf8CType();
-		if (!utf8) {
+		bool	strict=setBadByteCType();
+		if (!strict) {
 			stdoutput.printf("no UTF-8 locale available, "
 					"running in the C locale\n");
 		}
@@ -1092,7 +1126,7 @@ int main(int argc, const char **argv) {
 			test("bad format errno",errno==EILSEQ);
 			test("bad format buffer unchanged",
 				buffer[0]==L'z' && buffer[19]==L'z');
-		} else if (utf8) {
+		} else if (strict) {
 			test("bad format size",false);
 		} else {
 			stdoutput.printf("bad format converted without "
@@ -1107,7 +1141,7 @@ int main(int argc, const char **argv) {
 			test("bad format auto size",true);
 			test("bad format auto errno",errno==EILSEQ);
 			test("bad format auto buffer",buf4==NULL);
-		} else if (utf8) {
+		} else if (strict) {
 			test("bad format auto size",false);
 		} else {
 			stdoutput.printf("bad format auto converted "
@@ -1124,7 +1158,7 @@ int main(int argc, const char **argv) {
 			test("bad format long size",true);
 			test("bad format long errno",errno==EILSEQ);
 			test("bad format long buffer",buf5==NULL);
-		} else if (utf8) {
+		} else if (strict) {
 			test("bad format long size",false);
 		} else {
 			stdoutput.printf("bad format long converted "
@@ -2347,7 +2381,7 @@ int main(int argc, const char **argv) {
 	// convertToFloatC converts a string with a "." decimal point when the
 	// locale uses another one
 	stdoutput.printf("convertToFloatC...\n");
-	if (locale::setNumeric("de_DE.utf8") &&
+	if (setGermanNumeric() &&
 		wcharstring::convertToFloat(L"1,5")==1.5) {
 		test("convertToFloatC 1.5",
 			wcharstring::convertToFloatC(L"1.5")==1.5);
@@ -2385,8 +2419,12 @@ int main(int argc, const char **argv) {
 		test("convertToFloatC 300 characters",
 			wcharstring::convertToFloatC(longstr)==expected);
 	} else {
+		#ifdef _WIN32
+		stdoutput.printf("German locale not available, skipped\n");
+		#else
 		stdoutput.printf("de_DE.utf8 locale not available, "
 					"skipped\n");
+		#endif
 	}
 	locale::setNumeric("C");
 	stdoutput.printf("\n");
