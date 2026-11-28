@@ -223,6 +223,25 @@ static void contentsTests() {
 	test("not open, no size",nf.getContents(&buf,NULL)==-1 && !buf);
 	size=1;
 	test("not open, no buffer",nf.getContents(NULL,&size)==-1 && !size);
+	byte_t	nfbuf[8];
+	error::clearError();
+	test("not open, read",nf.read(nfbuf,sizeof(nfbuf))==-1 &&
+				error::getErrorNumber()==EBADF);
+	error::clearError();
+	test("not open, write",nf.write("abc",3)==-1 &&
+				error::getErrorNumber()==EBADF);
+	error::clearError();
+	test("not open, seek",nf.setPositionRelativeToBeginning(0)==-1 &&
+				error::getErrorNumber()==EBADF);
+	error::clearError();
+	test("not open, duplicate",nf.duplicate()==-1 &&
+				error::getErrorNumber()==EBADF);
+	error::clearError();
+	test("not open, duplicate to",!nf.duplicate(99) &&
+				error::getErrorNumber()==EBADF);
+	error::clearError();
+	test("not open, truncate",!nf.truncate() &&
+				error::getErrorNumber()==EBADF);
 	test("open for close",nf.open(contentsfile,O_RDONLY));
 	test("close for not open",nf.close());
 	buf=(byte_t *)1;

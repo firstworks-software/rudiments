@@ -829,6 +829,15 @@ bool filedescriptor::getIsStream() {
 int32_t filedescriptor::duplicate() {
 	int32_t	result;
 	error::clearError();
+
+	// the C runtime ends the program on a closed descriptor
+	#if defined(RUDIMENTS_HAVE__DUP)
+		if (pvt->_fd==-1) {
+			error::setErrorNumber(EBADF);
+			return -1;
+		}
+	#endif
+
 	do {
 		#if defined(RUDIMENTS_HAVE__DUP)
 			result=_dup(pvt->_fd);
@@ -845,6 +854,15 @@ int32_t filedescriptor::duplicate() {
 bool filedescriptor::duplicate(int32_t newfd) {
 	int32_t	result;
 	error::clearError();
+
+	// the C runtime ends the program on a closed descriptor
+	#if defined(RUDIMENTS_HAVE__DUP2)
+		if (pvt->_fd==-1) {
+			error::setErrorNumber(EBADF);
+			return false;
+		}
+	#endif
+
 	do {
 		#if defined(RUDIMENTS_HAVE__DUP2)
 			result=_dup2(pvt->_fd,newfd);
@@ -1086,6 +1104,14 @@ off64_t filedescriptor::getPosition() {
 off64_t filedescriptor::lseek(off64_t offset, int32_t whence) {
 	off64_t	result;
 	error::clearError();
+
+	// the C runtime ends the program on a closed descriptor
+	#if defined(RUDIMENTS_HAVE__LSEEKI64) || defined(RUDIMENTS_HAVE__LSEEK)
+		if (fd()==-1) {
+			error::setErrorNumber(EBADF);
+			return -1;
+		}
+	#endif
 
 	// refuse an offset that the seek call would cut
 	#if !defined(RUDIMENTS_HAVE__LSEEKI64)
@@ -2289,6 +2315,11 @@ ssize_t filedescriptor::unBufferedRead(byte_t *buf, size_t count,
 
 ssize_t filedescriptor::lowLevelRead(void *buf, size_t count) {
 	#if defined(RUDIMENTS_HAVE__READ)
+		// the C runtime ends the program on a closed descriptor
+		if (pvt->_fd==-1) {
+			error::setErrorNumber(EBADF);
+			return -1;
+		}
 		return _read(pvt->_fd,buf,count);
 	#elif defined(RUDIMENTS_HAVE_READ)
 		return ::read(pvt->_fd,buf,count);
@@ -2827,6 +2858,11 @@ ssize_t filedescriptor::unBufferedWrite(
 
 ssize_t filedescriptor::lowLevelWrite(const void *buf, size_t count) {
 	#if defined(RUDIMENTS_HAVE__WRITE)
+		// the C runtime ends the program on a closed descriptor
+		if (pvt->_fd==-1) {
+			error::setErrorNumber(EBADF);
+			return -1;
+		}
 		return _write(pvt->_fd,buf,count);
 	#elif defined(RUDIMENTS_HAVE_WRITE)
 		return ::write(pvt->_fd,buf,count);

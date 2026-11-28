@@ -857,6 +857,11 @@ bool file::truncate(off64_t size) {
 			defined(RUDIMENTS_HAVE_UNDEFINED_FTRUNCATE)
 			result=::ftruncate(fd(),size);
 		#elif defined(RUDIMENTS_HAVE__CHSIZE_S)
+			// the C runtime ends the program on a closed descriptor
+			if (fd()==-1) {
+				error::setErrorNumber(EBADF);
+				return false;
+			}
 			result=_chsize_s(fd(),size);
 		#elif defined(RUDIMENTS_HAVE_SETENDOFFILE)
 			// cut the file at size, keep the position
@@ -1565,6 +1570,11 @@ bool file::sync() {
 		return (FlushFileBuffers(
 			(HANDLE)getHandleFromFileDescriptor(fd()))!=0);
 	#elif defined(RUDIMENTS_HAVE_COMMIT)
+		// the C runtime ends the program on a closed descriptor
+		if (fd()==-1) {
+			error::setErrorNumber(EBADF);
+			return false;
+		}
 		return _commit(fd())==0;
 	#else
 		#error no fsync or anything like it
