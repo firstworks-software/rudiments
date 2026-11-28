@@ -8,9 +8,21 @@
 #include <rudiments/file.h>
 #include <rudiments/stdio.h>
 #include <rudiments/snooze.h>
+#include <rudiments/charstring.h>
+#include <rudiments/signalclasses.h>
+#ifdef _WIN32
+	#include <windows.h>
+#endif
 #include "test.cpp"
 
 int main(int argc, const char **argv) {
+
+#ifdef _WIN32
+	// as a child, just exit with the code that was passed in
+	if (argc==3 && !charstring::compare(argv[1],"child")) {
+		return (int)charstring::convertToInteger(argv[2]);
+	}
+#endif
 
 	header("process");
 
@@ -65,6 +77,60 @@ int main(int argc, const char **argv) {
 	test("spawn",process::spawn(cmd.getString(),args,false)>1);
 	snooze::macrosnooze(1);
 	stdoutput.printf("\n");
+
+#if defined(_WIN32) && _WIN32_WINNT>=0x0501
+	// run this program as a child that exits with a given code
+	stringbuffer	childcmd;
+	char		*pwd=directory::getCurrentWorkingDirectory();
+	childcmd.append(pwd)->append("\\process.exe");
+	delete[] pwd;
+	const char	*childargs0[]={"process","child","0",NULL};
+	const char	*childargs3[]={"process","child","3",NULL};
+	const char	*childargs4[]={"process","child","4",NULL};
+	const char	*childargs5[]={"process","child","5",NULL};
+
+	// a hung child ends this test rather than hanging it
+	signalmanager::alarm(60);
+
+	// spawn and wait must not leak handles
+	DWORD	before=0;
+	DWORD	after=0;
+	bool	spawned=true;
+	pid_t	childpid=process::spawn(childcmd.getString(),childargs0,false);
+	spawned=(childpid>1 && process::wait(childpid));
+	GetProcessHandleCount(GetCurrentProcess(),&before);
+	for (uint16_t i=0; i<20; i++) {
+		childpid=process::spawn(childcmd.getString(),childargs0,false);
+		spawned=(spawned && childpid>1 && process::wait(childpid));
+	}
+	GetProcessHandleCount(GetCurrentProcess(),&after);
+	test("spawn/wait handle count",spawned && after<=before+5);
+
+	// wait on a child that exited already
+	int32_t	status=-1;
+	childpid=process::spawn(childcmd.getString(),childargs3,false);
+	snooze::macrosnooze(2);
+	test("wait after exit",
+		process::wait(childpid,&status) && status==3);
+
+	// wait on two children in reverse order
+	int32_t	status1=-1;
+	int32_t	status2=-1;
+	pid_t	childpid1=process::spawn(childcmd.getString(),
+						childargs4,false);
+	pid_t	childpid2=process::spawn(childcmd.getString(),
+						childargs5,false);
+	test("wait in reverse order",
+		process::wait(childpid2,&status2) && status2==5 &&
+		process::wait(childpid1,&status1) && status1==4);
+
+	// a pid that was never spawned
+	status=-1;
+	test("wait on unknown pid",!process::wait(0,&status));
+
+	signalmanager::alarm(0);
+	stdoutput.printf("\n");
+#endif
 
 	process::exec(cmd.getString(),args);
 }

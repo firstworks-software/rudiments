@@ -17,6 +17,10 @@
 	#include <rudiments/environment.h>
 	#include <rudiments/bytestring.h>
 #endif
+#if defined(RUDIMENTS_HAVE_CREATE_PROCESS) && defined(_WIN32)
+	#include <rudiments/threadmutex.h>
+	#include <rudiments/dictionary.h>
+#endif
 #if defined(RUDIMENTS_HAVE_GENERATECONSOLECTRLEVENT)
 	#include <rudiments/sys.h>
 #endif
@@ -417,6 +421,12 @@ static char *quoteArg(const char *arg) {
 }
 #endif
 
+#if defined(RUDIMENTS_HAVE_CREATE_PROCESS) && defined(_WIN32)
+// process handles of spawned children, by pid, until wait() closes them
+static dictionary< pid_t, HANDLE >	_spawnedhandles;
+static threadmutex			_spawnedhandlesmutex;
+#endif
+
 pid_t process::spawn(const char *command,
 				const char * const *args,
 				bool detached) {
@@ -509,7 +519,21 @@ pid_t process::spawn(const char *command,
 					NULL,NULL,&si,&pi)==TRUE);
 		delete[] shortcommand;
 		delete[] commandline;
-		return (success)?pi.dwProcessId:-1;
+		if (!success) {
+			return -1;
+		}
+
+		// close the thread handle
+		CloseHandle(pi.hThread);
+		#if defined(_WIN32)
+			// keep the process handle for wait
+			_spawnedhandlesmutex.lock();
+			_spawnedhandles.setValue(pi.dwProcessId,pi.hProcess);
+			_spawnedhandlesmutex.unlock();
+		#else
+			CloseHandle(pi.hProcess);
+		#endif
+		return pi.dwProcessId;
 	#else
 		RUDIMENTS_SET_ENOSYS
 		return false;
@@ -1172,7 +1196,18 @@ bool process::wait(pid_t pid) {
 
 bool process::wait(pid_t pid, int32_t *exitstatus) {
 #ifdef _WIN32
-	HANDLE	h=OpenProcess(SYNCHRONIZE|PROCESS_QUERY_INFORMATION,FALSE,pid);
+	HANDLE	h=NULL;
+	#if defined(RUDIMENTS_HAVE_CREATE_PROCESS)
+		// take the handle that spawn() kept, if any
+		_spawnedhandlesmutex.lock();
+		if (_spawnedhandles.getValue(pid,&h)) {
+			_spawnedhandles.remove(pid);
+		}
+		_spawnedhandlesmutex.unlock();
+	#endif
+	if (!h) {
+		h=OpenProcess(SYNCHRONIZE|PROCESS_QUERY_INFORMATION,FALSE,pid);
+	}
 	if (!h) {
 		return false;
 	}
