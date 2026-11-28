@@ -8,6 +8,7 @@ tests=Array(_
 	"aes128",_
 	"aes192",_
 	"aes256",_
+	"alarm",_
 	"arc4",_
 	"avltree",_
 	"bignumber",_

@@ -61,7 +61,15 @@ class RUDIMENTS_DLLSPEC signalmanager {
 		 *  have elapsed.  If "seconds" is 0, the alarm
 		 *  is disabled.  Calling this method cancels
 		 *  any previously set alarm.
-		 * 
+		 *
+		 *  On Windows, if no handler is set for SIGALRM,
+		 *  then the alarm ends the process with exit code
+		 *  142.  A handler runs in a different thread.  An
+		 *  alarm that comes while SIGALRM is in the set
+		 *  passed to ignoreSignals() waits until a later
+		 *  call leaves SIGALRM out, and runs in the thread
+		 *  that makes that call.
+		 *
 		 *  Returns the number of seconds that were
 		 *  remaining until any previously scheduled
 		 *  alarm was to be delivered or 0 if there

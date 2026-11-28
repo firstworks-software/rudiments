@@ -51,9 +51,12 @@ class signalhandlerprivate {
 			static LONG	_sigsegvFilter(
 						struct _EXCEPTION_POINTERS *ei);
 			static HANDLE 	_timer;
-			static signalhandlerprivate	*_alarminst;
+			static void	(*_alarmhandler)(int32_t);
+			static LONG	_alarmblocked;
+			static LONG	_alarmpending;
 			static VOID CALLBACK	_alarmHandler(PVOID aPrameter,
 						BOOLEAN timerorwaitfired);
+			static void	_alarmAction();
 		#endif
 };
 
@@ -302,13 +305,43 @@ int32_t signalset::getSignalIsInSet(int32_t signum) {
 
 #ifdef RUDIMENTS_HAVE_CREATETIMERQUEUETIMER
 HANDLE			signalhandlerprivate::_timer=INVALID_HANDLE_VALUE;
-signalhandlerprivate	*signalhandlerprivate::_alarminst=NULL;
+void			(*signalhandlerprivate::_alarmhandler)(int32_t)=NULL;
+LONG			signalhandlerprivate::_alarmblocked=0;
+LONG			signalhandlerprivate::_alarmpending=0;
 
 VOID signalhandlerprivate::_alarmHandler(PVOID parameter,
 						BOOLEAN timerorwaitfired) {
-	if (_alarminst && _alarminst->_handler) {
-		_alarminst->_handler(SIGALRM);
+
+	// While SIGALRM is blocked, the alarm stays pending, and the
+	// ignoreSignals() call that unblocks it delivers it.  Each side takes
+	// the pending flag with InterlockedExchange, so only one delivers it.
+	InterlockedExchange(&_alarmpending,1);
+	if (_alarmblocked) {
+		return;
 	}
+	if (InterlockedExchange(&_alarmpending,0)) {
+		_alarmAction();
+	}
+}
+
+void signalhandlerprivate::_alarmAction() {
+
+	void	(*handler)(int32_t)=_alarmhandler;
+
+	// ignore the alarm
+	if (handler==(void(*)(int32_t))SIG_IGN) {
+		return;
+	}
+
+	// With no handler, end the process at once, as SIGALRM does on Unix,
+	// with the exit code that a Unix shell shows for it.  This runs on a
+	// timer thread, so exit() and ExitProcess() could deadlock there.
+	if (!handler || handler==(void(*)(int32_t))SIG_DFL) {
+		TerminateProcess(GetCurrentProcess(),128+SIGALRM);
+		return;
+	}
+
+	handler(SIGALRM);
 }
 #endif
 
@@ -339,6 +372,21 @@ uint32_t signalmanager::alarm(uint32_t seconds) {
 bool signalmanager::ignoreSignals(signalset *sset) {
 	#if defined(RUDIMENTS_HAVE_SETCONSOLECTRLHANDLER) || \
 		defined(RUDIMENTS_HAVE_SETUNHANDLEDEXCEPTIONFILTER)
+		#ifdef RUDIMENTS_HAVE_CREATETIMERQUEUETIMER
+			// block or unblock SIGALRM, and deliver an alarm
+			// that came in while it was blocked
+			if (sset->getSignalIsInSet(SIGALRM)) {
+				InterlockedExchange(
+					&signalhandlerprivate::_alarmblocked,1);
+			} else {
+				InterlockedExchange(
+					&signalhandlerprivate::_alarmblocked,0);
+				if (InterlockedExchange(
+					&signalhandlerprivate::_alarmpending,0)) {
+					signalhandlerprivate::_alarmAction();
+				}
+			}
+		#endif
 		bool	result=true;
 		for (listnode< int32_t > *node=
 				sset->pvt->_siglist.getFirst();
@@ -509,6 +557,18 @@ LONG signalhandlerprivate::_sigsegvFilter(struct _EXCEPTION_POINTERS *ei) {
 bool signalhandler::handleSignal(int32_t signum, signalhandler *oldhandler) {
 	#if defined(RUDIMENTS_HAVE_SETCONSOLECTRLHANDLER) || \
 		defined(RUDIMENTS_HAVE_SETUNHANDLEDEXCEPTIONFILTER)
+		#ifdef RUDIMENTS_HAVE_CREATETIMERQUEUETIMER
+		if (signum==SIGALRM) {
+			// copy the handler, and return the previous one
+			void	(*prev)(int32_t)=
+					signalhandlerprivate::_alarmhandler;
+			signalhandlerprivate::_alarmhandler=pvt->_handler;
+			if (oldhandler) {
+				oldhandler->pvt->_handler=prev;
+			}
+			return true;
+		}
+		#endif
 		if (oldhandler) {
 			// FIXME: set this somehow
 			oldhandler->pvt->_handler=NULL;
@@ -537,13 +597,6 @@ bool signalhandler::handleSignal(int32_t signum, signalhandler *oldhandler) {
 				SetUnhandledExceptionFilter(
 					(LPTOP_LEVEL_EXCEPTION_FILTER)
 					signalhandlerprivate::_sigsegvFilter);
-				return true;
-			#endif
-			#ifdef RUDIMENTS_HAVE_CREATETIMERQUEUETIMER
-			case SIGALRM:
-				// FIXME: use pointer to member function
-				// rather than this silliness
-				signalhandlerprivate::_alarminst=this->pvt;
 				return true;
 			#endif
 		}

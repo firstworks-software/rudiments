@@ -35,6 +35,7 @@ PROGS1= dictionary \
 	csprng \
 	sharedmemory \
 	signal \
+	alarm \
 	kill \
 	stringbuffer \
 	wstringbuffer \
@@ -138,6 +139,7 @@ TESTCPPOBJS = \
 	aes128.$(OBJ) \
 	aes192.$(OBJ) \
 	aes256.$(OBJ) \
+	alarm.$(OBJ) \
 	arc4.$(OBJ) \
 	avltree.$(OBJ) \
 	bignumber.$(OBJ) \
@@ -315,6 +317,9 @@ csprng: csprng.cpp csprng.$(OBJ)
 
 signal: signal.cpp signal.$(OBJ)
 	$(LTLINK) $(LINK) $(OUT)$@$(EXE) signal.$(OBJ) $(ALLSTATIC) $(LDFLAGS) $(LIBS)
+
+alarm: alarm.cpp alarm.$(OBJ)
+	$(LTLINK) $(LINK) $(OUT)$@$(EXE) alarm.$(OBJ) $(ALLSTATIC) $(LDFLAGS) $(LIBS)
 
 kill: kill.cpp kill.$(OBJ)
 	$(LTLINK) $(LINK) $(OUT)$@$(EXE) kill.$(OBJ) $(ALLSTATIC) $(LDFLAGS) $(LIBS)

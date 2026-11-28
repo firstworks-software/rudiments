@@ -311,9 +311,9 @@ int main(int argc, const char **argv) {
 	header("urlhttprequest");
 
 #ifdef _WIN32
-	// The Windows timeout command is a different program, and an alarm
-	// with no handler does nothing there.  An alarm with a handler bounds
-	// the whole test instead, so a hung cgi.cgi fails it.
+	// The Windows timeout command is a different program.  An alarm bounds
+	// the whole test instead, so a hung cgi.cgi fails it.  The handler
+	// prints why the test stopped.
 	stdoutput.printf("\tno timeout command, using an alarm\n");
 	signalhandler	alarmhandler;
 	alarmhandler.setHandler(alarmHandler);
