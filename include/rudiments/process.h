@@ -411,6 +411,8 @@ class RUDIMENTS_DLLSPEC process {
 		/** This methods causes the process to wait until child
 		 *  process "pid" exits.  If "exitstatus" is non-null then it
 		 *  is populated with the exit status of the child process.
+		 *  If a signal ended the child process then "exitstatus" is
+		 *  populated with 128 plus the number of the signal.
 		 *  Returns true on success and false on failure. */
 		static	bool	wait(pid_t pid, int32_t *exitstatus);
 

@@ -1227,8 +1227,18 @@ bool process::wait(pid_t pid, int32_t *exitstatus) {
 
 	return retval;
 #else
-	return (getChildStateChange(pid,true,true,true,
-					NULL,exitstatus,NULL,NULL)==pid);
+	childstatechange	state=EXIT_CHILDSTATECHANGE;
+	int32_t			status=0;
+	int32_t			signum=0;
+	bool	retval=(getChildStateChange(pid,true,true,true,
+					&state,&status,&signum,NULL)==pid);
+
+	// set exit status, 128+signal if a signal ended the child
+	if (retval && exitstatus) {
+		*exitstatus=(state==TERMINATED_CHILDSTATECHANGE)?
+							128+signum:status;
+	}
+	return retval;
 #endif
 }
 

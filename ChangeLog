@@ -436,6 +436,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - fixed the test Makefile to build pr.cgi into app1/app2
 - fixed process::wait() exit status and handle inheritance, and
   process::spawn() handle leaks, on Windows
+- fixed process::wait() to set the exit status on unix
 - fixed environment::getValue() freeing its last return value on Windows
 - fixed environment on Windows to free its getValue() and setValue() strings at dll unload
 - fixed the Windows cgihttpserverapi to read stdin and write stdout in binary mode
