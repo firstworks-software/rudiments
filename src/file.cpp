@@ -1244,7 +1244,7 @@ bool file::checkLock(int16_t type, int16_t whence,
 		*confwhence=lck.l_whence;
 		*confstart=lck.l_start;
 		*conflen=lck.l_len;
-		return !result;
+		return (!result && lck.l_type==F_UNLCK);
 	#elif defined(RUDIMENTS_HAVE_LOCKFILEEX)
 		// Windows doesn't appear to support this at all.
 		// I guess we'll return false, meaning not locked.

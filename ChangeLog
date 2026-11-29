@@ -452,6 +452,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - fixed testnoend.sh and testnoclose.sh to test a block with no end marker
 - fixed file::createFifo() on Windows to fail with ENOSYS
 - fixed file::getBlockCount() on Windows
+- fixed the file lock checks to return false on a conflicting lock on unix
 
 ### Security
 - fixed buffer overflow when unix socket file name is too long

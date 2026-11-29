@@ -638,7 +638,7 @@ http://www.gnu.org/software/src-highlite -->
 
 <p>The lockFile() and unlockFile() methods lock and unlock the entire file.  The lockRegion() and unlockRegion() methods lock and unlock a specific range of bytes.  The lockRemainder() and unlockRemainder() methods lock and unlock from a specific position to the end of the file.</p>
 
-<p>The checkLockRegion() method can be used to determine if a region can be locked, and if not, to get information about the conflicting lock.</p>
+<p>The checkLockRegion() method can be used to determine if a region can be locked, and if not, to get information about the conflicting lock.  A lock that the calling process holds never conflicts, so the check reports only a lock that another process holds.</p>
 
 <p>The following example demonstrates whole-file locking, region locking, lock conflict checking, and remainder locking.</p>
 

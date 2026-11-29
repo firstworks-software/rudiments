@@ -4772,6 +4772,85 @@ static void bufferCloseReopenTests() {
 	signalmanager::alarm(0);
 }
 
+#if defined(RUDIMENTS_HAVE_FCNTL) && defined(RUDIMENTS_HAVE_FORK)
+// lock check in a child process against a region the parent locked, for
+// #11254 file - checkLockRegion and the other lock checks return true on Unix
+// when another process holds a lock in the way, though the header says false
+static void lockCheckOtherProcessTests() {
+
+	signalmanager::alarm(60);
+
+	const char	*lockfile="/tmp/testfilelock.txt";
+
+	// create a file and lock the first 10 bytes
+	char	data[40];
+	for (uint16_t i=0; i<sizeof(data); i++) {
+		data[i]='a'+i%26;
+	}
+	file::remove(lockfile);
+	file	fl;
+	test("create",fl.create(lockfile,
+				permissions::parsePermString("rw-rw----")));
+	test("write",fl.write(data,sizeof(data))==(ssize_t)sizeof(data));
+	test("lock region",fl.lockRegion(F_WRLCK,0,10));
+
+	// A failed test() would exit only the child, so the child sets one
+	// bit of its exit status for each check that fails.
+	pid_t	pid=process::fork();
+	if (!pid) {
+		int16_t	conftype;
+		int16_t	confwhence;
+		off64_t	confstart;
+		off64_t	conflen;
+		int32_t	code=0;
+
+		// Check the locked region for a read lock.  A failed call
+		// leaves the request in the out values, so only a real
+		// conflict gives F_WRLCK.
+		if (fl.checkLockRegion(F_RDLCK,0,10,&conftype,&confwhence,
+							&confstart,&conflen)) {
+			code|=1;
+		}
+		if (conftype!=F_WRLCK) {
+			code|=2;
+		}
+		if (confwhence!=SEEK_SET || confstart!=0 || conflen!=10) {
+			code|=4;
+		}
+
+		// check a free region
+		if (!fl.checkLockRegion(F_WRLCK,20,10,&conftype,&confwhence,
+							&confstart,&conflen)) {
+			code|=8;
+		}
+		if (conftype!=F_UNLCK) {
+			code|=16;
+		}
+
+		process::exitImmediately(code);
+	}
+	test("fork",pid!=-1);
+
+	// test the child's exit status
+	int32_t	status=-1;
+	test("wait",process::wait(pid,&status));
+	test("child exit status",status>=0 && status<32);
+	test("conflict returns false",!(status&1));
+	test("conflict lock type",!(status&2));
+	test("conflict region",!(status&4));
+	test("no conflict returns true",!(status&8));
+	test("no conflict lock type",!(status&16));
+
+	// clean up
+	test("unlock region",fl.unlockRegion(0,10));
+	test("close",fl.close());
+	file::remove(lockfile);
+	stdoutput.printf("\n");
+
+	signalmanager::alarm(0);
+}
+#endif
+
 static stringbuffer	largetitle;
 
 static const char *largeTitle(const char *name, const char *check) {
@@ -5573,6 +5652,13 @@ int main(int argc, const char **argv) {
 
 		stdoutput.printf("\nbuffer close and reopen\n");
 		bufferCloseReopenTests();
+
+		stdoutput.printf("\nlock check with a lock held by another process\n");
+		#if defined(RUDIMENTS_HAVE_FCNTL) && defined(RUDIMENTS_HAVE_FORK)
+		lockCheckOtherProcessTests();
+		#else
+		stdoutput.printf("fcntl() locks or fork() not supported\n");
+		#endif
 
 		stdoutput.printf("\noffsets past 4 GiB with a 32-bit off_t\n");
 		largeOffsetGuardTests();
