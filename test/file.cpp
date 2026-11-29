@@ -27,6 +27,16 @@
 	#include <unistd.h>
 	#include <fcntl.h>
 #endif
+#ifdef _WIN32
+	#include <windows.h>
+	#include <winioctl.h>
+	// grow a sparse file with SetEndOfFile, where the sdk has the calls
+	#if defined(_MSC_VER) && _MSC_VER>=1500 && \
+		defined(_WIN32_WINNT) && _WIN32_WINNT>=0x0600 && \
+		defined(FSCTL_SET_SPARSE)
+		#define FILETEST_SPARSE_GROW
+	#endif
+#endif
 // a fully static link has no next lseek() to find
 #if !defined(_WIN32) && !defined(TEST_ALLSTATIC) && \
 	defined(RUDIMENTS_HAVE_DLOPEN) && defined(RUDIMENTS_HAVE_RTLD_NEXT)
@@ -4905,6 +4915,74 @@ static void largeOffsetGuardTests() {
 	#endif
 }
 
+#ifdef FILETEST_SPARSE_GROW
+// A Windows truncate grows a file by writing zeros (the CRT _chsize_s), so the
+// test sets the sparse flag and grows the file with SetEndOfFile itself.  The
+// block count there is computed from the size, so the probe reads the
+// allocation size that Windows reports instead.
+static const char	*largegrowtitle="grow probe";
+static const char	*largeblockstitle="get probe allocation";
+static const char	*largegrowagaintitle="grow probe again";
+static const char	*largeblocksagaintitle="get probe allocation again";
+static const char	*largegrowfulltitle="grow to 3 GiB";
+
+static HANDLE largeHandle(file *fl) {
+	return (HANDLE)filedescriptor::getHandleFromFileDescriptor(
+						fl->getFileDescriptor());
+}
+
+static bool largeSetSparse(file *fl) {
+	DWORD	bytes;
+	return DeviceIoControl(largeHandle(fl),FSCTL_SET_SPARSE,
+					NULL,0,NULL,0,&bytes,NULL)!=0;
+}
+
+static bool largeGrow(file *fl, int64_t size) {
+	HANDLE		h=largeHandle(fl);
+	LARGE_INTEGER	zero;
+	zero.QuadPart=0;
+	LARGE_INTEGER	end;
+	end.QuadPart=size;
+	LARGE_INTEGER	current;
+	if (!SetFilePointerEx(h,zero,&current,FILE_CURRENT) ||
+		!SetFilePointerEx(h,end,NULL,FILE_BEGIN)) {
+		return false;
+	}
+	bool	grown=(SetEndOfFile(h)!=0);
+	return (SetFilePointerEx(h,current,NULL,FILE_BEGIN)!=0 && grown);
+}
+
+static bool largeBlocks(file *fl, int64_t *blocks) {
+	FILE_STANDARD_INFO	info;
+	if (!GetFileInformationByHandleEx(largeHandle(fl),FileStandardInfo,
+							&info,sizeof(info))) {
+		return false;
+	}
+	*blocks=info.AllocationSize.QuadPart;
+	return true;
+}
+#else
+static const char	*largegrowtitle="truncate probe";
+static const char	*largeblockstitle="get probe properties";
+static const char	*largegrowagaintitle="truncate probe again";
+static const char	*largeblocksagaintitle="get probe properties again";
+static const char	*largegrowfulltitle="truncate to 3 GiB";
+
+static bool largeSetSparse(file *fl) {
+	return true;
+}
+
+static bool largeGrow(file *fl, int64_t size) {
+	return fl->truncate(size);
+}
+
+static bool largeBlocks(file *fl, int64_t *blocks) {
+	bool	result=fl->getCurrentProperties();
+	*blocks=fl->getBlockCount();
+	return result;
+}
+#endif
+
 // #11192 filedescriptor - a buffered read or write at a position past 2 GiB
 // fails, because lseek() keeps its result in 32 bits
 static void largeFileTests() {
@@ -4941,22 +5019,32 @@ static void largeFileTests() {
 		return;
 	}
 
-	// Skip where a truncate allocates the space it adds, as it does on a
+	// skip where the sparse flag can not be set
+	if (!largeSetSparse(&fl)) {
+		stdoutput.printf("filesystem can not hold a sparse file\n");
+		fl.close();
+		file::remove(largefile);
+		signalmanager::alarm(0);
+		return;
+	}
+
+	// Skip where a grow allocates the space it adds, as it does on a
 	// filesystem with no sparse files.  The block count of a sparse file
 	// does not grow when the file grows, whatever the unit of the count.
-	// Where the count is computed from the size, it grows, and the test
-	// skips.
+	// On a Windows build with no sparse grow above, the count is computed
+	// from the size, so it grows, and the test skips.
 	// Each count is read from a reopened file, since a Windows network
 	// drive reports a stale size and block count for a few seconds after
 	// a truncate, on the handle that made it.
-	test("truncate probe",fl.truncate(probesize));
+	test(largegrowtitle,largeGrow(&fl,probesize));
 	test("reopen probe",fl.close() && fl.open(largefile,O_RDWR));
-	test("get probe properties",fl.getCurrentProperties());
-	int64_t	probeblocks=fl.getBlockCount();
-	test("truncate probe again",fl.truncate(probesize*2));
+	int64_t	probeblocks=0;
+	test(largeblockstitle,largeBlocks(&fl,&probeblocks));
+	test(largegrowagaintitle,largeGrow(&fl,probesize*2));
 	test("reopen probe again",fl.close() && fl.open(largefile,O_RDWR));
-	test("get probe properties again",fl.getCurrentProperties());
-	if (fl.getBlockCount()>probeblocks) {
+	int64_t	blocks=0;
+	test(largeblocksagaintitle,largeBlocks(&fl,&blocks));
+	if (blocks>probeblocks) {
 		stdoutput.printf("filesystem can not hold a sparse file\n");
 		fl.close();
 		file::remove(largefile);
@@ -4966,7 +5054,7 @@ static void largeFileTests() {
 
 	// grow to 3 GiB, skipped where the filesystem limits the file size
 	error::clearError();
-	bool	truncated=fl.truncate(size);
+	bool	truncated=largeGrow(&fl,size);
 	if (!truncated && error::getErrorNumber()==EFBIG) {
 		stdoutput.printf("filesystem can not hold a 3 GiB file\n");
 		fl.close();
@@ -4989,7 +5077,7 @@ static void largeFileTests() {
 		return;
 	}
 	#endif
-	test("truncate to 3 GiB",truncated);
+	test(largegrowfulltitle,truncated);
 	test("get properties",fl.getCurrentProperties());
 	test("size",fl.getSize()==size);
 	test("close",fl.close());

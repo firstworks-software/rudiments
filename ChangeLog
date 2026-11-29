@@ -429,7 +429,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - fixed the sensitivevalue file tests on Windows
 - fixed the prng test same seed cases failing on Windows, where setSeed() does
   not seed CryptGenRandom
-- fixed the file test lock and sparse file probe checks on Windows
+- fixed the file test lock, sparse file probe, and past 2 GiB checks on Windows
 - fixed filesystem::getMountPoint() returning the drive letter in the path's
   case on Windows after open by name; it is now always upper case
 - fixed the Windows library to build sha512, aes192, aes256, singledes and tripledes
