@@ -81,7 +81,7 @@ PROGS3= handoff$(EXE) \
 	cgi.cgi$(EXE) \
 	headers.cgi$(EXE) \
 	multipart.cgi$(EXE) \
-	pr.cgi$(EXE) \
+	app1/app2/pr.cgi$(EXE) \
 	inidom$(EXE) \
 	propdom$(EXE) \
 	mvcproperties$(EXE) \
@@ -130,8 +130,8 @@ clean:
 	$(RM) $(PROGS1)
 	$(RM) $(PROGS2)
 	$(RM) $(PROGS3)
-	$(RM) *.exe *.ilk *.idb *.pdb *.manifest *.lo *.o *.obj test.log testfile *.pem *.pfx *.xml *.sck *.ii *.csv *.json *.ini .prop handofffile *.cgi app1/app2/*.cgi$(EXE) semout semkey urlhttprequest.vg
-	$(RMTREE) .libs
+	$(RM) *.exe *.ilk *.idb *.pdb *.manifest *.lo *.o *.obj test.log testfile *.pem *.pfx *.xml *.sck *.ii *.csv *.json *.ini .prop handofffile *.cgi app1/app2/*.cgi$(EXE) app1/app2/*.ilk app1/app2/*.pdb semout semkey urlhttprequest.vg
+	$(RMTREE) .libs app1/app2/.libs
 	cd certificates $(AND) $(MAKE) clean
 
 # a test that includes test.cpp must be listed here so it rebuilds when test.cpp changes
@@ -441,9 +441,8 @@ headers.cgi$(EXE): headers.cpp headers.$(OBJ)
 multipart.cgi$(EXE): multipart.cpp multipart.$(OBJ)
 	$(LTLINK) $(LINK) $(OUT)$@ multipart.$(OBJ) $(ALLSTATIC) $(LDFLAGS) $(LIBS)
 
-pr.cgi$(EXE): pr.cpp pr.$(OBJ)
+app1/app2/pr.cgi$(EXE): pr.cpp pr.$(OBJ)
 	$(LTLINK) $(LINK) $(OUT)$@ pr.$(OBJ) $(ALLSTATIC) $(LDFLAGS) $(LIBS)
-	$(CP) $@ app1/app2
 
 inidom$(EXE): inidom.cpp inidom.$(OBJ)
 	$(LTLINK) $(LINK) $(OUT)$@ inidom.$(OBJ) $(ALLSTATIC) $(LDFLAGS) $(LIBS)
