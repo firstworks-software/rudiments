@@ -115,7 +115,13 @@ class RUDIMENTS_DLLSPEC signalhandler : public object {
 		 *  the handler set previously in setHandler().  May
 		 *  be called multiple times to associate the same
 		 *  handler with several signals.
-		 * 
+		 *
+		 *  On Windows, for SIGINT and SIGTERM, a SIG_DFL
+		 *  handler lets Ctrl-C and Ctrl-Break end the
+		 *  process, as if no handler was set, and SIG_IGN
+		 *  ignores them.  For SIGABRT, SIGFPE, SIGILL and
+		 *  SIGSEGV, SIG_IGN acts as SIG_DFL.
+		 *
 		 *  Returns true on success and false on failure. */
 		bool	handleSignal(int32_t signum);
 
@@ -125,7 +131,13 @@ class RUDIMENTS_DLLSPEC signalhandler : public object {
 		 *  handler with several signals.  Populates oldhandler
 		 *  with the values that were used to handle this signal
 		 *  prior to this call.
-		 * 
+		 *
+		 *  On Windows, for SIGINT and SIGTERM, a SIG_DFL
+		 *  handler lets Ctrl-C and Ctrl-Break end the
+		 *  process, as if no handler was set, and SIG_IGN
+		 *  ignores them.  For SIGABRT, SIGFPE, SIGILL and
+		 *  SIGSEGV, SIG_IGN acts as SIG_DFL.
+		 *
 		 *  Returns true on success and false on failure. */
 		bool	handleSignal(int32_t signum, signalhandler *oldhandler);
 		

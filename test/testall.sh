@@ -68,6 +68,7 @@ for program in \
 	sha512 \
 	sharedmemory \
 	signal \
+	signalhandler \
 	singledes \
 	singlylinkedlist \
 	snooze \

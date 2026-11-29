@@ -35,6 +35,7 @@ PROGS1= dictionary$(EXE) \
 	csprng$(EXE) \
 	sharedmemory$(EXE) \
 	signal$(EXE) \
+	signalhandler$(EXE) \
 	alarm$(EXE) \
 	kill$(EXE) \
 	stringbuffer$(EXE) \
@@ -199,6 +200,7 @@ TESTCPPOBJS = \
 	sha512.$(OBJ) \
 	sharedmemory.$(OBJ) \
 	signal.$(OBJ) \
+	signalhandler.$(OBJ) \
 	singledes.$(OBJ) \
 	singlylinkedlist.$(OBJ) \
 	snooze.$(OBJ) \
@@ -319,6 +321,9 @@ csprng$(EXE): csprng.cpp csprng.$(OBJ)
 
 signal$(EXE): signal.cpp signal.$(OBJ)
 	$(LTLINK) $(LINK) $(OUT)$@ signal.$(OBJ) $(ALLSTATIC) $(LDFLAGS) $(LIBS)
+
+signalhandler$(EXE): signalhandler.cpp signalhandler.$(OBJ)
+	$(LTLINK) $(LINK) $(OUT)$@ signalhandler.$(OBJ) $(ALLSTATIC) $(LDFLAGS) $(LIBS)
 
 alarm$(EXE): alarm.cpp alarm.$(OBJ)
 	$(LTLINK) $(LINK) $(OUT)$@ alarm.$(OBJ) $(ALLSTATIC) $(LDFLAGS) $(LIBS)

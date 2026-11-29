@@ -67,6 +67,7 @@ tests=Array(_
 	"sha512",_
 	"sharedmemory",_
 	"signal",_
+	"signalhandler",_
 	"singledes",_
 	"singlylinkedlist",_
 	"snooze",_

@@ -44,11 +44,10 @@ class signalhandlerprivate {
 			struct sigaction	_handlerstruct;
 		#endif
 		#if defined(RUDIMENTS_HAVE_SETCONSOLECTRLHANDLER)
-			void		(*_siginthandler)(int32_t);
-			static signalhandlerprivate	*_ctrlinst;
-			static BOOL	_ctrlHandler(DWORD ctrltype);
-			static signalhandlerprivate	*_sigsegvinst;
-			static LONG	_sigsegvFilter(
+			static void	(*_ctrlhandler)(int32_t);
+			static BOOL WINAPI	_ctrlHandler(DWORD ctrltype);
+			static void	(*_crashhandler)(int32_t);
+			static LONG WINAPI	_sigsegvFilter(
 						struct _EXCEPTION_POINTERS *ei);
 			static HANDLE 	_timer;
 			static void	(*_alarmhandler)(int32_t);
@@ -479,9 +478,6 @@ signalhandler::signalhandler() : object() {
 	pvt->_sset=NULL;
 	pvt->_flags=0;
 	pvt->_handler=NULL;
-	#if defined(RUDIMENTS_HAVE_SETCONSOLECTRLHANDLER)
-		pvt->_siginthandler=NULL;
-	#endif
 }
 
 signalhandler::~signalhandler() {
@@ -528,16 +524,22 @@ bool signalhandler::handleSignal(int32_t signum) {
 }
 
 #if defined(RUDIMENTS_HAVE_SETCONSOLECTRLHANDLER)
-signalhandlerprivate	*signalhandlerprivate::_ctrlinst=NULL;
-BOOL signalhandlerprivate::_ctrlHandler(DWORD ctrltype) {
+void	(*signalhandlerprivate::_ctrlhandler)(int32_t)=NULL;
+BOOL WINAPI signalhandlerprivate::_ctrlHandler(DWORD ctrltype) {
+	void	(*handler)(int32_t)=_ctrlhandler;
 	switch (ctrltype) {
 		case CTRL_C_EVENT:
 		case CTRL_BREAK_EVENT:
-			if (_ctrlinst->_siginthandler) {
-				_ctrlinst->_siginthandler(SIGINT);
-			} else {
-				process::exit(0);
+			// ignore the signal
+			if (handler==(void(*)(int32_t))SIG_IGN) {
+				break;
 			}
+			// With no handler, return FALSE, so that Windows ends
+			// the process as it does when no handler is set.
+			if (!handler || handler==(void(*)(int32_t))SIG_DFL) {
+				return FALSE;
+			}
+			handler(SIGINT);
 			break;
 		case CTRL_CLOSE_EVENT:
 		case CTRL_LOGOFF_EVENT:
@@ -547,9 +549,21 @@ BOOL signalhandlerprivate::_ctrlHandler(DWORD ctrltype) {
 	return TRUE;
 }
 
-signalhandlerprivate	*signalhandlerprivate::_sigsegvinst=NULL;
-LONG signalhandlerprivate::_sigsegvFilter(struct _EXCEPTION_POINTERS *ei) {
-	_sigsegvinst->_handler(SIGSEGV);
+void	(*signalhandlerprivate::_crashhandler)(int32_t)=NULL;
+LONG WINAPI signalhandlerprivate::_sigsegvFilter(
+					struct _EXCEPTION_POINTERS *ei) {
+	void	(*handler)(int32_t)=_crashhandler;
+
+	// With no handler, pass the exception on, so that Windows ends the
+	// process with the exception code.  A crash signal cannot be
+	// ignored, so SIG_IGN acts as SIG_DFL.
+	if (!handler ||
+		handler==(void(*)(int32_t))SIG_DFL ||
+		handler==(void(*)(int32_t))SIG_IGN) {
+		return EXCEPTION_CONTINUE_SEARCH;
+	}
+
+	handler(SIGSEGV);
 	return EXCEPTION_CONTINUE_EXECUTION;
 }
 #endif
@@ -570,20 +584,19 @@ bool signalhandler::handleSignal(int32_t signum, signalhandler *oldhandler) {
 				return true;
 			}
 		#endif
-		if (oldhandler) {
-			// FIXME: set this somehow
-			oldhandler->pvt->_handler=NULL;
-		}
+		void	(*prev)(int32_t)=NULL;
 		switch (signum) {
 			#if defined(RUDIMENTS_HAVE_SETCONSOLECTRLHANDLER)
 			case SIGINT:
 			case SIGTERM:
-				pvt->_siginthandler=pvt->_handler;
-				// FIXME: use pointer to member function
-				// rather than this silliness
-				signalhandlerprivate::_ctrlinst=this->pvt;
+				// copy handler, return previous
+				prev=signalhandlerprivate::_ctrlhandler;
+				signalhandlerprivate::_ctrlhandler=
+						pvt->_handler;
+				if (oldhandler) {
+					oldhandler->pvt->_handler=prev;
+				}
 				return SetConsoleCtrlHandler(
-					(PHANDLER_ROUTINE)
 					signalhandlerprivate::_ctrlHandler,
 					TRUE)==TRUE;
 			#endif
@@ -592,14 +605,20 @@ bool signalhandler::handleSignal(int32_t signum, signalhandler *oldhandler) {
 			case SIGFPE:
 			case SIGILL:
 			case SIGSEGV:
-				// FIXME: use pointer to member function
-				// rather than this silliness
-				signalhandlerprivate::_sigsegvinst=this->pvt;
+				// copy handler, return previous
+				prev=signalhandlerprivate::_crashhandler;
+				signalhandlerprivate::_crashhandler=
+						pvt->_handler;
+				if (oldhandler) {
+					oldhandler->pvt->_handler=prev;
+				}
 				SetUnhandledExceptionFilter(
-					(LPTOP_LEVEL_EXCEPTION_FILTER)
 					signalhandlerprivate::_sigsegvFilter);
 				return true;
 			#endif
+		}
+		if (oldhandler) {
+			oldhandler->pvt->_handler=NULL;
 		}
 		RUDIMENTS_SET_ENOSYS
 		return false;
