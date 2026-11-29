@@ -323,6 +323,10 @@ class RUDIMENTS_DLLSPEC templateengine : virtual public object {
 		 *
 		 *  For each variable encountered in "filename", values from
 		 *  "vars" are substitued.
+		 *
+		 *  On Windows, "filename" and the values from "vars" are
+		 *  matched with / in place of \, so a pattern uses / as the
+		 *  directory separator.
 		 * 
 		 *  Returns true on success and false if the file parser
 		 *  method returns false or if no fileparser was found. */

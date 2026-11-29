@@ -97,6 +97,7 @@ PROGS3= handoff$(EXE) \
 	arc4$(EXE) \
 	bignumber$(EXE) \
 	table$(EXE) \
+	templateengine$(EXE) \
 	scalar$(EXE) \
 	sensitivevalue$(EXE) \
 	resourcepool$(EXE) \
@@ -205,6 +206,7 @@ TESTCPPOBJS = \
 	stringbuffer.$(OBJ) \
 	sys.$(OBJ) \
 	table.$(OBJ) \
+	templateengine.$(OBJ) \
 	thread.$(OBJ) \
 	threadmutex.$(OBJ) \
 	tripledes.$(OBJ) \
@@ -488,6 +490,9 @@ bignumber$(EXE): bignumber.cpp bignumber.$(OBJ)
 
 table$(EXE): table.cpp table.$(OBJ)
 	$(LTLINK) $(LINK) $(OUT)$@ table.$(OBJ) $(ALLSTATIC) $(LDFLAGS) $(LIBS)
+
+templateengine$(EXE): templateengine.cpp templateengine.$(OBJ)
+	$(LTLINK) $(LINK) $(OUT)$@ templateengine.$(OBJ) $(ALLSTATIC) $(LDFLAGS) $(LIBS)
 
 scalar$(EXE): scalar.cpp scalar.$(OBJ)
 	$(LTLINK) $(LINK) $(OUT)$@ scalar.$(OBJ) $(ALLSTATIC) $(LDFLAGS) $(LIBS)

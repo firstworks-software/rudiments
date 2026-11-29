@@ -75,6 +75,7 @@ for program in \
 	stringbuffer \
 	sys \
 	table \
+	templateengine \
 	thread \
 	threadmutex \
 	tripledes \

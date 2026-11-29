@@ -40,6 +40,9 @@ class templateengineprivate {
 		char		_qset[3];
 		char		_dqset[3];
 		stringbuffer	_err;
+		#ifdef _WIN32
+		bool		_swapsep;
+		#endif
 };
 
 templateengine::templateengine() : object() {
@@ -75,6 +78,9 @@ templateengine::templateengine() : object() {
 	pvt->_dqset[0]='"';
 	pvt->_dqset[1]=pvt->_esc;
 	pvt->_dqset[2]='\0';
+	#ifdef _WIN32
+	pvt->_swapsep=false;
+	#endif
 }
 
 templateengine::~templateengine() {
@@ -208,15 +214,37 @@ bool templateengine::parse(
 	// clear any lingering error
 	pvt->_err.clear();
 
+	// File patterns use / as the directory separator.  On Windows, match
+	// with / in place of \ in the filename and in the variable values.
+	#ifdef _WIN32
+	stringbuffer	matchbuf;
+	const char	*matchname=NULL;
+	if (filename) {
+		for (const char *c=filename; *c; c++) {
+			matchbuf.append((*c=='\\')?'/':*c);
+		}
+		matchname=matchbuf.getString();
+	}
+	#else
+	const char	*matchname=filename;
+	#endif
+
 	// for each fileparser...
 	for (uint32_t index=0; fileparsers[index].parser; index++) {
 
 		// perform replacements
 		stringbuffer	file;
-		if (!parse(true,&file,
+		#ifdef _WIN32
+		pvt->_swapsep=true;
+		#endif
+		bool	replaced=parse(true,&file,
 				fileparsers[index].file,
 				charstring::getLength(fileparsers[index].file),
-				NULL,vars)) {
+				NULL,vars);
+		#ifdef _WIN32
+		pvt->_swapsep=false;
+		#endif
+		if (!replaced) {
 			if (!pvt->_err.getSize()) {
 				pvt->_err.printf(
 					"parse(%s) failed: "
@@ -228,7 +256,7 @@ bool templateengine::parse(
 
 		// if the filename matches the fileparser
 		// then use it to parse the file
-		if (regularexpression::match(filename,file.getString())) {
+		if (regularexpression::match(matchname,file.getString())) {
 			if ((fileparsers[index].parser)(
 						out,filename,
 						fileparsers[index].data)) {
@@ -452,6 +480,14 @@ void templateengine::replaceVariable(
 		char		*var=charstring::duplicate(start,end-start);
 		const char	*repl;
 		if (vars->getValue(var,&repl)) {
+			#ifdef _WIN32
+			char	*swapped=NULL;
+			if (pvt->_swapsep) {
+				swapped=charstring::duplicate(repl);
+				charstring::replace(swapped,'\\','/');
+				repl=swapped;
+			}
+			#endif
 			if (escq || escdq) {
 				const char	*set=
 						(escq)?pvt->_qset:pvt->_dqset;
@@ -471,6 +507,9 @@ void templateengine::replaceVariable(
 			} else {
 				out->write(repl);
 			}
+			#ifdef _WIN32
+			delete[] swapped;
+			#endif
 			*buffer=end+endpatternlen;
 			delete[] var;
 			return;

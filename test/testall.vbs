@@ -74,6 +74,7 @@ tests=Array(_
 	"stringbuffer",_
 	"sys",_
 	"table",_
+	"templateengine",_
 	"thread",_
 	"threadmutex",_
 	"tripledes",_
