@@ -9,14 +9,14 @@
 /** The prng class provides methods for generating and scaling
  *  random numbers.
  *
- *  prng is not cryptographically secure.  Given a known seed, it
- *  produces a fully deterministic series of numbers - the same seed always
- *  yields the same series, and anyone who knows or can guess the seed can
- *  predict every number that follows.  That makes it well suited to
- *  scaling, jitter, and reproducible test fixtures, where a repeatable
- *  series is a feature.  It must not be used to generate secrets - keys,
- *  tokens, salts, nonces, or anything else that needs to be unpredictable.
- *  Use csprng for those.
+ *  prng is not cryptographically secure.  Where the system honors the seed
+ *  (see setSeed()), a known seed produces a fully deterministic series of
+ *  numbers - the same seed always yields the same series, and anyone who
+ *  knows or can guess the seed can predict every number that follows.  That
+ *  makes it well suited to scaling, jitter, and reproducible test fixtures,
+ *  where a repeatable series is a feature.  It must not be used to generate
+ *  secrets - keys, tokens, salts, nonces, or anything else that needs to be
+ *  unpredictable.  Use csprng for those.
  *
  *  prng implements the rng interface.
  *
@@ -48,7 +48,14 @@ class RUDIMENTS_DLLSPEC prng : public rng {
 		/** Deletes this instance of the prng class. */
 		virtual	~prng();
 
-		/** Sets the initial seed for this instance. */
+		/** Sets the initial seed for this instance.
+		 *
+		 *  Returns true on success and false on failure.
+		 *
+		 *  NOTE: If the system uses arc4random() or the Windows
+		 *  CryptGenRandom() API, the seed has no effect.  This method
+		 *  does nothing and returns true, and the output is not
+		 *  reproducible. */
 		virtual bool	setSeed(uint32_t seed);
 
 		/** Generates a random number between 0 and the number given
@@ -110,6 +117,10 @@ class RUDIMENTS_DLLSPEC prng : public rng {
 
 		/** Generates a random number between 0 and 2^32, based
 		 *  on seed, and returns it.  
+		 *
+		 *  The result is reproducible only where setSeed() honors the
+		 *  seed.  With arc4random() or the Windows CryptGenRandom()
+		 *  API, the seed has no effect.
 		 * 
 		 *  It is ok to use the result of this method as the 
 		 *  seed for the next number. */
@@ -119,6 +130,10 @@ class RUDIMENTS_DLLSPEC prng : public rng {
 		 *  by getRandMax() (usually 2^31-1 but could be 2^32-1 or
 		 *  2^15-1), based on "seed", scales that value to be between
 		 *  "lower" and "upper" and returns it.
+		 *
+		 *  The result is reproducible only where setSeed() honors the
+		 *  seed.  With arc4random() or the Windows CryptGenRandom()
+		 *  API, the seed has no effect.
 		 * 
 		 *  It is NOT ok to use the result of this method as 
 		 *  the seed for the next number. */
@@ -132,7 +147,10 @@ class RUDIMENTS_DLLSPEC prng : public rng {
 		 *
 		 *  Like the other seeded static methods, this generates a
 		 *  reproducible series of bytes - the same seed always
-		 *  yields the same bytes.  If you don't have a seed of your
+		 *  yields the same bytes - but only where setSeed() honors
+		 *  the seed.  With arc4random() or the Windows
+		 *  CryptGenRandom() API, the seed has no effect and the
+		 *  bytes are not reproducible.  If you don't have a seed of your
 		 *  own, you can use getSeed() to get one.
 		 *
 		 *  Returns NULL on failure. */
@@ -144,7 +162,10 @@ class RUDIMENTS_DLLSPEC prng : public rng {
 		 *
 		 *  Like the other seeded static methods, this generates a
 		 *  reproducible series of bytes - the same seed always
-		 *  yields the same bytes.  If you don't have a seed of your
+		 *  yields the same bytes - but only where setSeed() honors
+		 *  the seed.  With arc4random() or the Windows
+		 *  CryptGenRandom() API, the seed has no effect and the
+		 *  bytes are not reproducible.  If you don't have a seed of your
 		 *  own, you can use getSeed() to get one.
 		 *
 		 *  Returns false, without modifying "buffer", if "size" is
@@ -159,7 +180,10 @@ class RUDIMENTS_DLLSPEC prng : public rng {
 		 *
 		 *  Like the other seeded static methods, this generates a
 		 *  reproducible series of bytes - the same seed always
-		 *  yields the same bytes.  If you don't have a seed of your
+		 *  yields the same bytes - but only where setSeed() honors
+		 *  the seed.  With arc4random() or the Windows
+		 *  CryptGenRandom() API, the seed has no effect and the
+		 *  bytes are not reproducible.  If you don't have a seed of your
 		 *  own, you can use getSeed() to get one.
 		 *
 		 *  Returns true on success and false on failure. */
@@ -170,7 +194,10 @@ class RUDIMENTS_DLLSPEC prng : public rng {
 		 *
 		 *  Like the other seeded static methods, this generates a
 		 *  reproducible series of bytes - the same seed always
-		 *  yields the same bytes.  If you don't have a seed of your
+		 *  yields the same bytes - but only where setSeed() honors
+		 *  the seed.  With arc4random() or the Windows
+		 *  CryptGenRandom() API, the seed has no effect and the
+		 *  bytes are not reproducible.  If you don't have a seed of your
 		 *  own, you can use getSeed() to get one.
 		 *
 		 *  Returns true on success and false on failure. */

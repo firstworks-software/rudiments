@@ -432,6 +432,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - fixed the sensitivevalue file tests on Windows
 - fixed the prng test same seed cases failing on Windows, where setSeed() does
   not seed CryptGenRandom
+- documented that prng setSeed() has no effect with arc4random or CryptGenRandom
 - fixed the file test lock, sparse file probe, and past 2 GiB checks on Windows
 - fixed the test programs to print only an errno or native error that the
   failed case set
