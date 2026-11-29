@@ -1,0 +1,61 @@
+Content-type: text/html
+
+<html>
+<head>
+<title>Test Page</title>
+</head>
+<body bgcolor="white">
+
+Environment Variables:
+SCRIPT_NAME=/app1/app2/pr.cgi
+PATH_INFO=/default/mod1/mod2/pr.html
+
+Form Entries:
+var1=val1
+var2=val2
+var3=val3
+
+Skin Variables:
+defaultvar1=mod1override
+defaultvar2=defaultval2
+defaultvar3=defaultval3
+
+Reserved Variables:
+applicationUrl=/app1/app2
+program=pr.cgi
+programUrl=/app1/app2/pr.cgi
+skin=default
+skinUrl=/app1/app2/default
+moduleUrl=/app1/app2/default/mod1/mod2
+page=pr.html
+pageUrl=/app1/app2/default/mod1/mod2/pr.html
+
+parametersAsGetString=?var2=val2&var3=val3
+
+parametersAsHiddenVariables:
+<input type="hidden" name="var2" value="val2"><input type="hidden" name="var3" value="val3">
+
+
+Segments:
+start segment1
+	start segment2
+		start segment3
+			include!!!!
+
+		end segment3
+		start segment4
+			include!!!!
+
+		end segment4
+	end segment2
+end segment1
+
+
+valarray1,1 valarray1,2 valarray2,1 valarray2,2
+val1 val2 val3 val4
+<a href="\"value\" 'which' \"contains\" 'some' \"quoted\" 'stuff'"/>
+<a href="javascript: var a='"value" \'which\' "contains" \'some\' "quoted" \'stuff\'';"/>
+
+
+</body>
+</html>

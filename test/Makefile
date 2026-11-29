@@ -131,7 +131,7 @@ clean:
 	$(RM) $(PROGS1)
 	$(RM) $(PROGS2)
 	$(RM) $(PROGS3)
-	$(RM) *.exe *.ilk *.idb *.pdb *.manifest *.lo *.o *.obj test.log testfile *.pem *.pfx *.xml *.sck *.ii *.csv *.json *.ini .prop handofffile *.cgi app1/app2/*.cgi$(EXE) app1/app2/*.ilk app1/app2/*.pdb semout semkey urlhttprequest.vg
+	$(RM) *.exe *.ilk *.idb *.pdb *.manifest *.lo *.o *.obj test.log testfile *.pem *.pfx *.xml *.sck *.ii *.csv *.json *.ini .prop handofffile *.cgi app1/app2/*.cgi$(EXE) app1/app2/*.ilk app1/app2/*.pdb semout semkey urlhttprequest.vg testpr.out testpr.err testpr.rest testpr.paths testpr.want testnoend.out testnoend.err testnoclose.out testnoclose.err
 	$(RMTREE) .libs app1/app2/.libs
 	cd certificates $(AND) $(MAKE) clean
 

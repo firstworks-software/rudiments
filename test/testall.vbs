@@ -75,6 +75,9 @@ tests=Array(_
 	"sys",_
 	"table",_
 	"templateengine",_
+	"testnoclose",_
+	"testnoend",_
+	"testpr",_
 	"thread",_
 	"threadmutex",_
 	"tripledes",_
