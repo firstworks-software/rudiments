@@ -17,11 +17,26 @@
 class cgihttpserverapiprivate {
 	friend class cgihttpserverapi;
 	private:
+		// frees the environment variable lists
+		void	clearEnvironmentVariables();
+
 		bool		_envdirty;
 		uint64_t	_envcount;
 		char		**_envvars;
 		char		**_envvals;
 };
+
+void cgihttpserverapiprivate::clearEnvironmentVariables() {
+	for (uint64_t index=0; index<_envcount; index++) {
+		delete[] _envvars[index];
+		delete[] _envvals[index];
+	}
+	delete[] _envvars;
+	delete[] _envvals;
+	_envcount=0;
+	_envvars=NULL;
+	_envvals=NULL;
+}
 
 cgihttpserverapi::cgihttpserverapi() : httpserverapi() {
 #ifdef _WIN32
@@ -37,6 +52,7 @@ cgihttpserverapi::cgihttpserverapi() : httpserverapi() {
 }
 
 cgihttpserverapi::~cgihttpserverapi() {
+	pvt->clearEnvironmentVariables();
 	delete pvt;
 }
 
@@ -110,9 +126,7 @@ ssize_t cgihttpserverapi::read(double *number) {
 
 void cgihttpserverapi::initEnvironmentVariables() {
 	pvt->_envdirty=false;
-	pvt->_envcount=0;
-	pvt->_envvars=NULL;
-	pvt->_envvals=NULL;
+	pvt->clearEnvironmentVariables();
 
 	// some web servers don't set DOCUMENT_ROOT, so we'll attempt to
 	// derive it from the current working directory and SCRIPT_NAME,
@@ -207,14 +221,7 @@ void cgihttpserverapi::updateEnvironmentVariables() {
 	}
 
 	// delete old lists
-	if (pvt->_envcount) {
-		for (uint64_t index=0; index<pvt->_envcount; index++) {
-			delete[] pvt->_envvars[index];
-			delete[] pvt->_envvals[index];
-		}
-	}
-	delete[] pvt->_envvars;
-	delete[] pvt->_envvals;
+	pvt->clearEnvironmentVariables();
 
 	// update counter
 	for (pvt->_envcount=0;

@@ -1304,6 +1304,7 @@ const char * const *httprequest::getEnvironmentValues() {
 
 bool httprequest::setEnvironmentVariable(const char *name,
 						const char *value) {
+	pvt->_dirtyallvars=true;
 	return pvt->_sapi->setEnvironmentVariable(name,value);
 }
 

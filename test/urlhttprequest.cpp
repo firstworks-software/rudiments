@@ -183,6 +183,25 @@ static bool hasLine(cgirun *run, const char *text) {
 	return charstring::contains(run->output,line.getString());
 }
 
+// Gets the number from the "name=number" line of the output.  Returns false
+// if there's no such line or no number after it.
+static bool getCount(cgirun *run, const char *name, int64_t *count) {
+	*count=0;
+	stringbuffer	prefix;
+	prefix.append("\n")->append(name)->append("=");
+	const char	*ptr=charstring::findFirst(run->output,
+							prefix.getString());
+	if (!ptr) {
+		return false;
+	}
+	ptr+=charstring::getLength(prefix.getString());
+	if (!character::isDigit(*ptr)) {
+		return false;
+	}
+	*count=charstring::convertToInteger(ptr);
+	return true;
+}
+
 static bool isBlankValgrindLine(const char *line) {
 
 	// skip the ==pid== prefix
@@ -204,10 +223,13 @@ static bool isBlankValgrindLine(const char *line) {
 }
 
 // Runs cgi.cgi under valgrind with the skin files that "pathinfo" selects
-// from skinvars/, counts the definite leak records of the copies that
-// setSkinVariable() makes, and counts the invalid read, write, and free
-// errors.  Returns false if valgrind can't run here.
+// from skinvars/, counts the definite leak records with "frame" in the stack
+// and "allocator" in the stack (any allocator if "allocator" is NULL), and
+// counts the invalid read, write, and free errors.  Returns false if valgrind
+// can't run here.
 static bool runCgiUnderValgrind(const char *pathinfo,
+					const char *frame,
+					const char *allocator,
 					cgirun *run, uint64_t *leaks,
 					uint64_t *errors) {
 
@@ -244,13 +266,13 @@ static bool runCgiUnderValgrind(const char *pathinfo,
 		return false;
 	}
 
-	// count the loss records that come from setSkinVariable's copies
+	// count the loss records that come from "frame" and "allocator"
 	char		**lines=NULL;
 	uint64_t	linecount=0;
 	charstring::split(log,"\n",false,&lines,&linecount);
 	bool	inrecord=false;
-	bool	setskinvariable=false;
-	bool	duplicate=false;
+	bool	inframe=false;
+	bool	allocated=false;
 	for (uint64_t i=0; i<=linecount; i++) {
 		const char	*line=(i<linecount)?lines[i]:"";
 		if (charstring::contains(line,"Invalid read") ||
@@ -259,23 +281,21 @@ static bool runCgiUnderValgrind(const char *pathinfo,
 			(*errors)++;
 		}
 		if (inrecord && (i==linecount || isBlankValgrindLine(line))) {
-			if (setskinvariable && duplicate) {
+			if (inframe && allocated) {
 				(*leaks)++;
 			}
 			inrecord=false;
 		} else if (charstring::contains(line,
 				"are definitely lost in loss record")) {
 			inrecord=true;
-			setskinvariable=false;
-			duplicate=false;
+			inframe=false;
+			allocated=(allocator==NULL);
 		} else if (inrecord) {
-			if (charstring::contains(line,
-				"urlhttprequest::setSkinVariable")) {
-				setskinvariable=true;
+			if (charstring::contains(line,frame)) {
+				inframe=true;
 			}
-			if (charstring::contains(line,
-					"charstring::duplicate")) {
-				duplicate=true;
+			if (allocator && charstring::contains(line,allocator)) {
+				allocated=true;
 			}
 		}
 	}
@@ -600,6 +620,20 @@ int main(int argc, const char **argv) {
 	delete[] run.output;
 	stdoutput.printf("\n");
 
+	// two requests on one server api
+	int64_t	envcount1=0;
+	int64_t	envcount2=0;
+	ran=runCgiHeapCheck("/tworequests/page",&run,&blocks);
+	test("two requests, exit status",run.exitedcleanly);
+	test("two requests, counts",
+			getCount(&run,"envcount1",&envcount1) &&
+			getCount(&run,"envcount2",&envcount2));
+	test("two requests, same count",envcount1==envcount2 && envcount1>0);
+	test("two requests, no leak",
+		controlran && ran && blocks-control==0);
+	delete[] run.output;
+	stdoutput.printf("\n");
+
 	return 0;
 #else
 	if (system("valgrind --version > /dev/null 2>&1")) {
@@ -612,7 +646,10 @@ int main(int argc, const char **argv) {
 	uint64_t	errors=0;
 
 	// two different skin variables
-	if (runCgiUnderValgrind("/unique/page",&run,&leaks,&errors)) {
+	if (runCgiUnderValgrind("/unique/page",
+				"urlhttprequest::setSkinVariable",
+				"charstring::duplicate",
+				&run,&leaks,&errors)) {
 		test("unique skin variables, exit status",run.exitedcleanly);
 		test("unique skin variables, uniquevar1",
 			hasLine(&run,"uniquevar1=uniqueval1"));
@@ -628,7 +665,10 @@ int main(int argc, const char **argv) {
 	stdoutput.printf("\n");
 
 	// one skin variable set twice
-	if (runCgiUnderValgrind("/repeat/page",&run,&leaks,&errors)) {
+	if (runCgiUnderValgrind("/repeat/page",
+				"urlhttprequest::setSkinVariable",
+				"charstring::duplicate",
+				&run,&leaks,&errors)) {
 		test("repeated skin variable, exit status",run.exitedcleanly);
 		test("repeated skin variable, last value",
 			hasLine(&run,"repeatvar=repeatval2") &&
@@ -637,6 +677,27 @@ int main(int argc, const char **argv) {
 		test("repeated skin variable, no memory error",errors==0);
 	} else {
 		stdoutput.printf("\trepeated skin variable: skipped, "
+					"valgrind did not run\n");
+	}
+	delete[] run.output;
+	stdoutput.printf("\n");
+
+	// two requests on one server api
+	if (runCgiUnderValgrind("/tworequests/page",
+				"cgihttpserverapi::updateEnvironmentVariables",
+				NULL,&run,&leaks,&errors)) {
+		int64_t	envcount1=0;
+		int64_t	envcount2=0;
+		test("two requests, exit status",run.exitedcleanly);
+		test("two requests, counts",
+				getCount(&run,"envcount1",&envcount1) &&
+				getCount(&run,"envcount2",&envcount2));
+		test("two requests, same count",
+				envcount1==envcount2 && envcount1>0);
+		test("two requests, no leak",leaks==0);
+		test("two requests, no memory error",errors==0);
+	} else {
+		stdoutput.printf("\ttwo requests: skipped, "
 					"valgrind did not run\n");
 	}
 	delete[] run.output;

@@ -28,11 +28,16 @@ class RUDIMENTS_DLLSPEC httprequest : public input {
 		/** Returns the number of environment variables. */
 		uint64_t	getEnvironmentVariableCount();
 
-		/** Returns a null terminated list of environment variables. */
+		/** Returns a null terminated list of environment variables.
+		 *  The list remains valid until setEnvironmentVariable() is
+		 *  called or another httprequest is created with the same
+		 *  httpserverapi. */
 		const char * const *getEnvironmentVariables();
 
 		/** Returns a null terminated list of environment variable
-		 *  values. */
+		 *  values.  The list remains valid until
+		 *  setEnvironmentVariable() is called or another httprequest
+		 *  is created with the same httpserverapi. */
 		const char * const *getEnvironmentValues();
 
 		/** Creates a new environment variable with name "name" and
@@ -149,13 +154,17 @@ class RUDIMENTS_DLLSPEC httprequest : public input {
 		 *  received in, except that the skin variables of a
 		 *  urlhttprequest are in the order they were last set in.
 		 *  A skin variable name remains valid until that name is set
-		 *  again or the urlhttprequest is destroyed. */
+		 *  again or the urlhttprequest is destroyed.  An environment
+		 *  variable name remains valid as long as the list that
+		 *  getEnvironmentVariables() returns does. */
 		const char * const *getAllVariables();
 
 		/** Returns a null terminated list of the values corresponding
 		 *  to the variables returned from getAllVariables().  A skin
 		 *  variable value remains valid until its name is set again
-		 *  or the urlhttprequest is destroyed. */
+		 *  or the urlhttprequest is destroyed.  An environment
+		 *  variable value remains valid as long as the list that
+		 *  getEnvironmentValues() returns does. */
 		const char * const *getAllValues();
 
 

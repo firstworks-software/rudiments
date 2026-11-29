@@ -210,6 +210,18 @@ static bool httpModuleMain(httpserverapi *sapi) {
 	stdoutput.printf("Count of File Parameters: %d\n",req.getFileCount());
 	stdoutput.printf("\n");
 
+
+
+	// a second request on the same server api
+	if (!charstring::compare(req.getEnvironmentVariable("PATH_INFO"),
+							"/tworequests/page")) {
+		uint64_t	envcount1=req.getEnvironmentVariableCount();
+		urlhttprequest	req2(sapi);
+		stdoutput.printf("envcount1=%lld\n",(int64_t)envcount1);
+		stdoutput.printf("envcount2=%lld\n",
+				(int64_t)req2.getEnvironmentVariableCount());
+	}
+
 	return true;
 }
 

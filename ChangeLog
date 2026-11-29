@@ -335,6 +335,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - fixed staticarray set() and zero() with a start index filling the wrong
   elements with the wrong byte
 - fixed a urlhttprequest leak of skin variable names and values
+- fixed a cgihttpserverapi leak of environment variable lists
 - fixed an avltree clear() leak of the left subtree of a right child
 - fixed swapped allowed and denied lists in urlhttprequest access checks
 - fixed collection, dictionary and mvcresult writeJson() output for a string,
