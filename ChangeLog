@@ -441,6 +441,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - fixed signalmanager::alarm() on Windows to end the process with no handler
 - fixed a Windows crash on read, write, seek, duplicate and truncate of a file that is not open
 - fixed templateengine file parser matching on Windows paths with backslashes
+- fixed testnoend.sh and testnoclose.sh to test a block with no end marker
 
 ### Security
 - fixed buffer overflow when unix socket file name is too long

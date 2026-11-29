@@ -16,7 +16,7 @@ export CONTENT_LENGTH
 SCRIPT_NAME="/app1/app2/pr.cgi"
 export SCRIPT_NAME
 
-PATH_INFO="/app1/app2/noclose.html"
+PATH_INFO="/default/mod1/mod2/noclose.html"
 export PATH_INFO
 
 DOCUMENT_ROOT="`pwd`"
@@ -28,4 +28,25 @@ export SERVER_NAME
 REMOTE_ADDR=
 export REMOTE_ADDR
 
-./app1/app2/pr.cgi
+# run the cgi, keeping stdout and stderr
+./app1/app2/pr.cgi > testnoclose.out 2> testnoclose.err
+rc=$?
+
+# compare stdout with the text before the segment
+printf 'Content-type: text/html\r\n\r\n<html>\n<head>\n<title>Test Page</title>\n</head>\n<body bgcolor="white">\n\n' | cmp -s - testnoclose.out
+outrc=$?
+
+# look for the error on stderr
+grep "getBlockLength(segment1) failed: no end-of-block marker" testnoclose.err > /dev/null
+errrc=$?
+
+# clean up
+rm -f testnoclose.out testnoclose.err
+
+if ( test "$rc" = "1" && test "$outrc" = "0" && test "$errrc" = "0" )
+then
+	echo "testnoclose: success"
+	exit 0
+fi
+echo "testnoclose: failed (exit status $rc, stdout match $outrc, stderr match $errrc)"
+exit 1

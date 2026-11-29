@@ -10,6 +10,7 @@
 #include <rudiments/httpserverapimain.h>
 #include <rudiments/templateengine.h>
 #include <rudiments/file.h>
+#include <rudiments/stdio.h>
 
 urlhttprequest	*req;
 httpresponse	*resp;
@@ -130,13 +131,21 @@ bool httpModuleMain(httpserverapi *sapi) {
 
 	struct fileparser	ph[]={
 		{"$(modulePath)/pr.html",mod1mod2::stHtml,NULL},
+		{"$(modulePath)/noend.html",mod1mod2::stHtml,NULL},
+		{"$(modulePath)/noclose.html",mod1mod2::stHtml,NULL},
 		{NULL,NULL,NULL}
 	};
 
 	dictionary<const char *,const char *>	vars;
 	vars.setValues(req->getAllVariables(),req->getAllValues());
 
-	return te->parse(resp,req->getPagePath(),ph,&vars);
+	if (!te->parse(resp,req->getPagePath(),ph,&vars)) {
+
+		// report the error
+		stderror.write(te->getError());
+		return false;
+	}
+	return true;
 }
 
 static bool httpModuleExit(httpserverapi *sapi) {
