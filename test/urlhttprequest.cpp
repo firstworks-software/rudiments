@@ -413,6 +413,11 @@ int main(int argc, const char **argv) {
 	test("urlencoded post, var1",hasParameter(&run,"var1=val1"));
 	test("urlencoded post, var2",hasParameter(&run,"var2=val2"));
 	test("urlencoded post, nothing left",run.restsize==0);
+	int64_t	fileoutput=0;
+	test("urlencoded post, file output",
+		hasLine(&run,"rudiments cgi file output test line"));
+	test("urlencoded post, file output count",
+		getCount(&run,"fileoutput",&fileoutput) && fileoutput==36);
 	delete[] run.output;
 	stdoutput.printf("\n");
 

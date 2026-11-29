@@ -1,3 +1,4 @@
 testpr-stdout.txt -text
 testnoend-stdout.txt -text
 testnoclose-stdout.txt -text
+cgi-file.txt -text

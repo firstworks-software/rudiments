@@ -50,6 +50,15 @@ static bool httpModuleInit(httpserverapi *sapi) {
 			urlhttprequest	req(sapi);
 		}
 
+		// warm up file reads
+		{
+			file	wf;
+			char	wb[64];
+			if (wf.open("cgi-file.txt",O_RDONLY|O_BINARY)) {
+				wf.read(wb,sizeof(wb));
+			}
+		}
+
 		// The count misses the dll's allocations unless the dll uses
 		// this heap too, so check that one allocation in the dll adds
 		// one block.  If anything fails, print no count.
@@ -105,8 +114,9 @@ static bool httpModuleMain(httpserverapi *sapi) {
 	// file ouptut
 	stdoutput.printf("File Output:\n");
 	file	f;
-	if (f.open("../../ChangeLog",O_RDONLY)) {
-		resp.write(&f);
+	if (f.open("cgi-file.txt",O_RDONLY|O_BINARY)) {
+		ssize_t	size=resp.write(&f);
+		stdoutput.printf("fileoutput=%lld\n",(int64_t)size);
 	}
 
 
