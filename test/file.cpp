@@ -3810,11 +3810,20 @@ static void unsetBufferingFifoTests() {
 	char		data[100];
 	unsetBufferingCreate(data,sizeof(data));
 	file::remove(fifofile);
+	error::clearError();
+	bool	madefifo=file::createFifo(fifofile,
+			permissions::parsePermString("rw-rw----"));
+	#ifdef _WIN32
+	int32_t	fifoerr=error::getErrorNumber();
+	// windows has no fifo, so createFifo() fails with ENOSYS
+	test("create fifo fails",!madefifo);
+	test("create fifo errno",fifoerr==ENOSYS);
+	test("create fifo leaves no file",!file::exists(fifofile));
+	#endif
 	// createFifo() fails on Windows, and a pipe is no stand-in: it has
 	// two one-way descriptors, and _lseeki64() on one succeeds with 0
 	// instead of failing, so the descriptor is not unseekable.
-	if (!file::createFifo(fifofile,
-			permissions::parsePermString("rw-rw----"))) {
+	if (!madefifo) {
 		stdoutput.printf("fifos not supported\n");
 		file::remove(mmapfile);
 		signalmanager::alarm(0);

@@ -1725,14 +1725,6 @@ bool file::createFifo(const char *filename, mode_t perms) {
 		} while (result==-1 && error::getErrorNumber()==EINTR &&
 						!process::getShutDownFlag());
 		return !result;
-	#elif defined(RUDIMENTS_HAVE_CREATENAMEDPIPE)
-		HANDLE	handle=CreateNamedPipe(filename,0,0,1,
-						1024,1024,5000,NULL);
-		if (handle==INVALID_HANDLE_VALUE) {
-			return false;
-		}
-		CloseHandle(handle);
-		return true;
 	#else
 		RUDIMENTS_SET_ENOSYS
 		return false;

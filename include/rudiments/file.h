@@ -903,7 +903,11 @@ class RUDIMENTS_DLLSPEC file : public filedescriptor {
 		static bool	createFile(const char *name, mode_t perms);
 
 		/** Creates a fifo called "filename" with permissions "perms".
-		 *  Returns true on success and false on failure. */
+		 *  Returns true on success and false on failure.
+		 *
+		 *  NOTE: This method is unsupported on platforms that have no
+		 *  fifo, such as Windows.  On those platforms this method
+		 *  returns false and sets ENOSYS. */
 		static bool	createFifo(const char *filename, mode_t perms);
 
 		/** Creates a (presumably) temporary file using

@@ -315,6 +315,8 @@ A fifo (first in, first out) is a special file that acts as a pipe between proce
 
 The file class provides a static createFifo() method for creating a fifo with specific permissions.
 
+Not every platform has fifos.  On a platform with no fifo, such as Windows, createFifo() returns false and sets the error number to ENOSYS.
+
 {{{#!blockquote
 {{{#!code
 @../../examples/file-fifos.cpp@
