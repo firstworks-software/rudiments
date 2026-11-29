@@ -3590,8 +3590,10 @@ static void blockDeviceEndRun(bool usemmap, off64_t unbufend,
 	file	nfl;
 	blockDeviceEndOpen(&nfl,usemmap);
 	test("seek 50",nfl.setPositionRelativeToBeginning(50)==50);
-	test("seek end-100 fails",nfl.setPositionRelativeToEnd(-100)==-1);
-	test("errno",error::getErrorNumber()==EINVAL);
+	off64_t	nflseek=nfl.setPositionRelativeToEnd(-100);
+	int32_t	nflerrno=error::getErrorNumber();
+	test("seek end-100 fails",nflseek==-1);
+	test("errno",nflerrno==EINVAL);
 	test("position",nfl.getPosition()==50);
 	test("write 10",nfl.write("0123456789",10)==10);
 	closed=nfl.close();
@@ -3606,8 +3608,10 @@ static void blockDeviceEndRun(bool usemmap, off64_t unbufend,
 	blockDeviceEndOpen(&sfl,usemmap);
 	test("seek 50",sfl.setPositionRelativeToBeginning(50)==50);
 	failstatfd=sfl.getFileDescriptor();
-	test("seek end-100 fails",sfl.setPositionRelativeToEnd(-100)==-1);
-	test("errno",error::getErrorNumber()==EIO);
+	off64_t	sflseek=sfl.setPositionRelativeToEnd(-100);
+	int32_t	sflerrno=error::getErrorNumber();
+	test("seek end-100 fails",sflseek==-1);
+	test("errno",sflerrno==EIO);
 	failstatfd=-1;
 	test("position",sfl.getPosition()==50);
 	closed=sfl.close();
@@ -5166,17 +5170,20 @@ int main(int argc, const char **argv) {
 		file::remove(testfiletxt);
 
 		error::clearError();
-		test("create without perms",
-				!fl.create(testfiletxt,0));
-		test("error",error::getErrorNumber()==EINVAL);
+		bool	nopermsok0=!fl.create(testfiletxt,0);
+		int32_t	nopermserr0=error::getErrorNumber();
+		test("create without perms",nopermsok0);
+		test("error",nopermserr0==EINVAL);
 		error::clearError();
-		test("create without perms",
-				!fl.open(testfiletxt,O_RDWR|O_CREAT));
-		test("error",error::getErrorNumber()==EINVAL);
+		bool	nopermsok1=!fl.open(testfiletxt,O_RDWR|O_CREAT);
+		int32_t	nopermserr1=error::getErrorNumber();
+		test("create without perms",nopermsok1);
+		test("error",nopermserr1==EINVAL);
 		error::clearError();
-		test("create without perms",
-				!fl.open(testfiletxt,O_RDWR|O_CREAT,0));
-		test("error",error::getErrorNumber()==EINVAL);
+		bool	nopermsok2=!fl.open(testfiletxt,O_RDWR|O_CREAT,0);
+		int32_t	nopermserr2=error::getErrorNumber();
+		test("create without perms",nopermsok2);
+		test("error",nopermserr2==EINVAL);
 		test("create",
 			fl.open(testfiletxt,O_RDWR|O_CREAT,
 				permissions::parsePermString("rw-rw----")));

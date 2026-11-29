@@ -1121,9 +1121,10 @@ int main(int argc, const char **argv) {
 		}
 		errno=0;
 		size=wcharstring::printf(buffer,20,BADFORMAT,"\xff");
+		int32_t	badformaterr=errno;
 		if (size==-1) {
 			test("bad format size",true);
-			test("bad format errno",errno==EILSEQ);
+			test("bad format errno",badformaterr==EILSEQ);
 			test("bad format buffer unchanged",
 				buffer[0]==L'z' && buffer[19]==L'z');
 		} else if (strict) {
@@ -1137,9 +1138,10 @@ int main(int argc, const char **argv) {
 		wchar_t	*buf4=NULL;
 		errno=0;
 		size=wcharstring::printf(&buf4,BADFORMAT,"\xff");
+		int32_t	badformatautoerr=errno;
 		if (size==-1) {
 			test("bad format auto size",true);
-			test("bad format auto errno",errno==EILSEQ);
+			test("bad format auto errno",badformatautoerr==EILSEQ);
 			test("bad format auto buffer",buf4==NULL);
 		} else if (strict) {
 			test("bad format auto size",false);
@@ -1154,9 +1156,10 @@ int main(int argc, const char **argv) {
 		errno=0;
 		size=wcharstring::printf(&buf5,LONGBADFORMAT,
 						longretrystr,"\xff");
+		int32_t	badformatlongerr=errno;
 		if (size==-1) {
 			test("bad format long size",true);
-			test("bad format long errno",errno==EILSEQ);
+			test("bad format long errno",badformatlongerr==EILSEQ);
 			test("bad format long buffer",buf5==NULL);
 		} else if (strict) {
 			test("bad format long size",false);

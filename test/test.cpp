@@ -8,36 +8,51 @@
 void header(const char *title) {
 	stdoutput.printf("\n===============================================================================\n");
 	stdoutput.printf("\n%s:\n\n",title);
+
+	// start each program with no stale error
+	error::clearError();
 }
 
 void test(const char *printstring, bool result) {
+	// Writes below can change errno, so take it first.
+	int32_t	errnum=error::getErrorNumber();
 	stdoutput.write("\t");
 	stdoutput.write(printstring);
 	stdoutput.write((result)?": success":": failed");
 	stdoutput.write("\n");
 	if (!result) {
-		char	*err=error::getErrorString();
-		stdoutput.printf("%d: %s\n",
-			error::getErrorNumber(),
-			err);
-		delete[] err;
+		if (errnum) {
+			error::setErrorNumber(errnum);
+			char	*err=error::getErrorString();
+			stdoutput.printf("%d: %s\n",errnum,err);
+			delete[] err;
+		}
 		process::exit(1);
 	}
+	// Clear errno after a passed case, so that a failed case
+	// reports only an error that it set.
+	error::clearError();
 }
 
 void test(const wchar_t *printstring, bool result) {
+	// Writes below can change errno, so take it first.
+	int32_t	errnum=error::getErrorNumber();
 	stdoutput.write("\t");
 	stdoutput.write(printstring);
 	stdoutput.write((result)?": success":": failed");
 	stdoutput.write("\n");
 	if (!result) {
-		char	*err=error::getErrorString();
-		stdoutput.printf("%d: %s\n",
-			error::getErrorNumber(),
-			err);
-		delete[] err;
+		if (errnum) {
+			error::setErrorNumber(errnum);
+			char	*err=error::getErrorString();
+			stdoutput.printf("%d: %s\n",errnum,err);
+			delete[] err;
+		}
 		process::exit(1);
 	}
+	// Clear errno after a passed case, so that a failed case
+	// reports only an error that it set.
+	error::clearError();
 }
 
 void displayTime(datetime *start, datetime *end) {

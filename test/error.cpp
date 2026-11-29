@@ -12,13 +12,14 @@ int main(int argc, const char **argv) {
 	header("error");
 
 	error::setErrorNumber(EINTR);
-	test("getErrorNumber()",error::getErrorNumber()==EINTR);
+	int32_t	errnum=error::getErrorNumber();
+	char	*err=error::getErrorString();
+	test("getErrorNumber()",errnum==EINTR);
 	const char	*intr[]={
 		"Interrupted function call",
 		"Interrupted system call",
 		NULL
 	};
-	char	*err=error::getErrorString();
 	bool	ok=charstring::isInSet(err,intr);
 	delete[] err;
 	test("getErrorString()",ok);

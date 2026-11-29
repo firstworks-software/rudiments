@@ -77,13 +77,17 @@ int main(int argc, const char **argv) {
 	// detach an unattached map
 	memorymap	unattached;
 	error::clearError();
-	test("detach unattached",unattached.detach());
-	test("detach unattached error",(error::getErrorNumber()==0));
+	bool	unattachedok=unattached.detach();
+	int32_t	unattachederr=error::getErrorNumber();
+	test("detach unattached",unattachedok);
+	test("detach unattached error",(unattachederr==0));
 
 	// detach twice
 	error::clearError();
-	test("detach twice",mm.detach());
-	test("detach twice error",(error::getErrorNumber()==0));
+	bool	twiceok=mm.detach();
+	int32_t	twiceerr=error::getErrorNumber();
+	test("detach twice",twiceok);
+	test("detach twice error",(twiceerr==0));
 
 	// failed attach, bad descriptor
 	memorymap	badfd;
@@ -93,9 +97,10 @@ int main(int argc, const char **argv) {
 	test("bad descriptor data",(badfd.getData()==NULL));
 	test("bad descriptor size",(badfd.getSize()==0));
 	error::clearError();
-	test("detach after bad descriptor",badfd.detach());
-	test("detach after bad descriptor error",
-					(error::getErrorNumber()==0));
+	bool	badfdok=badfd.detach();
+	int32_t	badfderr=error::getErrorNumber();
+	test("detach after bad descriptor",badfdok);
+	test("detach after bad descriptor error",(badfderr==0));
 
 	// failed attach, writable map of a read-only descriptor
 	file	rofd;
@@ -109,8 +114,10 @@ int main(int argc, const char **argv) {
 		test("read-only size",(romm.getSize()==0));
 	}
 	error::clearError();
-	test("detach after read-only",romm.detach());
-	test("detach after read-only error",(error::getErrorNumber()==0));
+	bool	rook=romm.detach();
+	int32_t	roerr=error::getErrorNumber();
+	test("detach after read-only",rook);
+	test("detach after read-only error",(roerr==0));
 	rofd.close();
 
 	// destructor after failed attach
@@ -125,9 +132,10 @@ int main(int argc, const char **argv) {
 	beyond.attach(fd.getFileDescriptor(),
 			20*allocgran,allocgran,PROT_READ,MAP_PRIVATE);
 	error::clearError();
-	test("detach after view beyond end",beyond.detach());
-	test("detach after view beyond end error",
-					(error::getErrorNumber()==0));
+	bool	beyondok=beyond.detach();
+	int32_t	beyonderr=error::getErrorNumber();
+	test("detach after view beyond end",beyondok);
+	test("detach after view beyond end error",(beyonderr==0));
 	stdoutput.printf("\n");
 
 	// close the file

@@ -1154,26 +1154,28 @@ int main(int argc, const char **argv) {
 		error::clearError();
 		ssize_t	size=ucs2charstring::printf(
 					buffer,20,format,'a',123,hello);
+		int32_t	unsuperr=error::getErrorNumber();
 		test("unsupported, size",size==-1);
-		test("unsupported, errno",error::getErrorNumber()==ENOSYS);
+		test("unsupported, errno",unsuperr==ENOSYS);
 		ucs2_t	*buf=NULL;
 		error::clearError();
 		size=ucs2charstring::printf(&buf,format,'a',123,hello);
+		unsuperr=error::getErrorNumber();
 		test("unsupported, allocating size",size==-1);
-		test("unsupported, allocating errno",
-				error::getErrorNumber()==ENOSYS);
+		test("unsupported, allocating errno",unsuperr==ENOSYS);
 		test("unsupported, allocating buffer",buf==NULL);
 		delete[] buf;
 		error::clearError();
 		size=vaPrintf(buffer,20,NULL,format,'a',123,hello);
+		unsuperr=error::getErrorNumber();
 		test("unsupported, va_list size",size==-1);
-		test("unsupported, va_list errno",
-				error::getErrorNumber()==ENOSYS);
+		test("unsupported, va_list errno",unsuperr==ENOSYS);
 		error::clearError();
 		size=vaPrintf(NULL,0,&buf,format,'a',123,hello);
+		unsuperr=error::getErrorNumber();
 		test("unsupported, va_list allocating size",size==-1);
 		test("unsupported, va_list allocating errno",
-				error::getErrorNumber()==ENOSYS);
+				unsuperr==ENOSYS);
 		test("unsupported, va_list allocating buffer",buf==NULL);
 		delete[] buf;
 	}
