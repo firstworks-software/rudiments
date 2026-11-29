@@ -14,7 +14,6 @@ set "CONTENT_LENGTH=29"
 set "SCRIPT_NAME=/app1/app2/pr.cgi"
 set "PATH_INFO=/default/mod1/mod2/pr.html"
 set "PWD=%CD%\app1\app2"
-rem A path with a regular expression character, such as ( or ^, fails in the template engine, not here.
 set "DOCUMENT_ROOT=%CD%"
 set "SERVER_NAME=localhost.localdomain"
 set "REMOTE_ADDR=127.0.0.1"

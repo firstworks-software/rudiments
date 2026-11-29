@@ -40,6 +40,7 @@ class templateengineprivate {
 		char		_qset[3];
 		char		_dqset[3];
 		stringbuffer	_err;
+		bool		_escregex;
 		#ifdef _WIN32
 		bool		_swapsep;
 		#endif
@@ -78,6 +79,7 @@ templateengine::templateengine() : object() {
 	pvt->_dqset[0]='"';
 	pvt->_dqset[1]=pvt->_esc;
 	pvt->_dqset[2]='\0';
+	pvt->_escregex=false;
 	#ifdef _WIN32
 	pvt->_swapsep=false;
 	#endif
@@ -237,10 +239,12 @@ bool templateengine::parse(
 		#ifdef _WIN32
 		pvt->_swapsep=true;
 		#endif
+		pvt->_escregex=true;
 		bool	replaced=parse(true,&file,
 				fileparsers[index].file,
 				charstring::getLength(fileparsers[index].file),
 				NULL,vars);
+		pvt->_escregex=false;
 		#ifdef _WIN32
 		pvt->_swapsep=false;
 		#endif
@@ -488,7 +492,11 @@ void templateengine::replaceVariable(
 				repl=swapped;
 			}
 			#endif
-			if (escq || escdq) {
+			if (pvt->_escregex) {
+				// In a file pattern, the value matches as
+				// literal text, with no quote escaping.
+				charstring::escape(repl,out,"^.[$()|*+?{");
+			} else if (escq || escdq) {
 				const char	*set=
 						(escq)?pvt->_qset:pvt->_dqset;
 				const char	*start=repl;

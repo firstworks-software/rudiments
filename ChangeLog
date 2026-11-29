@@ -450,6 +450,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - fixed signalhandler SIG_IGN, SIG_DFL and deleted handlers on Windows
 - fixed a Windows crash on read, write, seek, duplicate and truncate of a file that is not open
 - fixed templateengine file parser matching on Windows paths with backslashes
+  and on paths with regular expression characters
 - fixed testnoend.sh and testnoclose.sh to test a block with no end marker
 - fixed file::createFifo() on Windows to fail with ENOSYS
 - fixed file::getBlockCount() on Windows

@@ -13,7 +13,6 @@ set "QUERY_STRING=var1=val1&var2=val2&var3=val3"
 set "CONTENT_LENGTH=29"
 set "SCRIPT_NAME=/app1/app2/pr.cgi"
 set "PATH_INFO=/default/mod1/mod2/noclose.html"
-rem A path with a regular expression character, such as ( or ^, fails in the template engine, not here.
 set "DOCUMENT_ROOT=%CD%"
 set "SERVER_NAME=localhost.localdomain"
 rem Cmd cannot hold an empty variable, so an unset one stands for an empty one.

@@ -321,8 +321,9 @@ class RUDIMENTS_DLLSPEC templateengine : virtual public object {
 		/** Looks up "filename" in "fileparsers", and calls the
 		 *  appropriate file parser method.
 		 *
-		 *  For each variable encountered in "filename", values from
-		 *  "vars" are substitued.
+		 *  For each variable encountered in a file pattern, the value
+		 *  from "vars" is substituted.  The pattern is a regular
+		 *  expression, but each value in it matches as literal text.
 		 *
 		 *  On Windows, "filename" and the values from "vars" are
 		 *  matched with / in place of \, so a pattern uses / as the
