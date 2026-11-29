@@ -1364,11 +1364,18 @@ ssize_t filedescriptor::realignWriteBuffer(int32_t sec, int32_t usec) {
 			pvt->_writebuffermap=new memorymap();
 		}
 
+		// A map must start at a multiple of the allocation
+		// granularity, so map from the multiple below the block and
+		// point the buffer at the block inside the map.
+		off64_t	granularity=sys::getAllocationGranularity();
+		size_t	delta=(granularity>1)?
+				(size_t)(pvt->_writeblockoffset%granularity):0;
+
 		// attempt to attach the memorymap to the current block
 		if (pvt->_writebuffermap->attach(
 					pvt->_fd,
-					pvt->_writeblockoffset,
-					pvt->_writeblocksize,
+					pvt->_writeblockoffset-(off64_t)delta,
+					pvt->_writeblocksize+delta,
 					PROT_WRITE|PROT_READ,MAP_SHARED)) {
 
 			// success...
@@ -1381,8 +1388,8 @@ ssize_t filedescriptor::realignWriteBuffer(int32_t sec, int32_t usec) {
 			}
 
 			// update the write buffer pointers and counts
-			pvt->_writebuffer=(byte_t *)
-					pvt->_writebuffermap->getData();
+			pvt->_writebuffer=((byte_t *)
+					pvt->_writebuffermap->getData())+delta;
 			pvt->_writebufferhead=pvt->_writebuffer+
 					(pvt->_offset-pvt->_writeblockoffset);
 			pvt->_writebuffertail=
@@ -1396,8 +1403,10 @@ ssize_t filedescriptor::realignWriteBuffer(int32_t sec, int32_t usec) {
 					pvt->_writebufferhead;
 
 			#if defined(DEBUG_BUFFERING)
-			debugPrintf(",mapped %d bytes)",
-					(int)pvt->_writeblocksize);
+			debugPrintf(",mapped %d bytes at %08llx)",
+					(int)(pvt->_writeblocksize+delta),
+					(unsigned long long)
+					(pvt->_writeblockoffset-(off64_t)delta));
 			#endif
 
 			// return non-error

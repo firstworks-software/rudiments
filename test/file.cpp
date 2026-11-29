@@ -104,12 +104,6 @@ const char	*largefile="/tmp/testfilelarge.txt";
 const char	*largefile="testfilelarge.txt";
 #endif
 
-// A view maps only at a multiple of the allocation granularity, 64 KB on
-// Windows, so a block at another offset gets a normal buffer instead.
-static bool blockMappable(off64_t blockoffset) {
-	return !(blockoffset%sys::getAllocationGranularity());
-}
-
 // getContents on files of known and unknown size and on read errors
 static void contentsTests() {
 
@@ -2171,7 +2165,7 @@ static void seekPastEndReadTests() {
 	}
 
 	// a read of a block that is wholly inside the file with map buffering
-	// on still maps the block, where its offset allows
+	// on still maps the block
 	if (memorymap::isSupported()) {
 		file	cfl;
 		test("inside, open",cfl.open(seekfile,O_RDWR));
@@ -2181,8 +2175,7 @@ static void seekPastEndReadTests() {
 			cfl.setPositionRelativeToBeginning(8192)==8192);
 		test("inside, read 100",cfl.read(buf,100)==100);
 		test("inside, data",!bytestring::compare(buf,data+8192,100));
-		test("inside, block is mapped",
-			cfl.isCurrentBlockMmapBuffered()==blockMappable(8192));
+		test("inside, block is mapped",cfl.isCurrentBlockMmapBuffered());
 		test("inside, close",cfl.close());
 	} else {
 		stdoutput.printf("memory maps not supported\n");
@@ -2207,8 +2200,7 @@ static void seekPastEndReadTests() {
 		test("full last block, data",
 				!bytestring::compare(buf,data+8192,100));
 		test("full last block, block is mapped",
-					cfl.isCurrentBlockMmapBuffered()==
-							blockMappable(8192));
+					cfl.isCurrentBlockMmapBuffered());
 		test("full last block, close",cfl.close());
 	} else {
 		stdoutput.printf("memory maps not supported\n");
@@ -2380,8 +2372,7 @@ static void truncateBufferTests() {
 			if (maps[m]) {
 				test(truncateTitle(&title,name,
 							"block is mapped"),
-					tfl.isCurrentBlockMmapBuffered()==
-							blockMappable(8192));
+					tfl.isCurrentBlockMmapBuffered());
 			}
 		} else {
 			// dirty write, not flushed
@@ -4469,8 +4460,7 @@ static void mmapMidBlockTests() {
 	test("read, read 8192",rfl.read(buf,sizeof(buf))==(ssize_t)sizeof(buf));
 	test("read, data",!bytestring::compare(buf,data+5000,sizeof(buf)));
 	test("read, position",rfl.getPosition()==13192);
-	test("read, block is mapped",
-			rfl.isCurrentBlockMmapBuffered()==blockMappable(8192));
+	test("read, block is mapped",rfl.isCurrentBlockMmapBuffered());
 	test("read, close",rfl.close());
 
 	// write a block's worth of data from the middle of a block
@@ -4486,8 +4476,7 @@ static void mmapMidBlockTests() {
 	test("write, write 8192",
 		wfl.write(wdata,sizeof(wdata))==(ssize_t)sizeof(wdata));
 	test("write, position",wfl.getPosition()==13192);
-	test("write, block is mapped",
-			wfl.isCurrentBlockMmapBuffered()==blockMappable(8192));
+	test("write, block is mapped",wfl.isCurrentBlockMmapBuffered());
 	test("write, flush",wfl.flushWriteBuffer(-1,-1));
 	test("write, close",wfl.close());
 
@@ -4506,6 +4495,75 @@ static void mmapMidBlockTests() {
 						sizeof(data)-13192));
 	test("verify, close",vfl.close());
 	delete[] contents;
+
+	file::remove(mmapfile);
+	stdoutput.printf("\n");
+
+	signalmanager::alarm(0);
+}
+
+// buffered read and write of blocks that do not start at a multiple of the
+// allocation granularity, with a buffer smaller than a page
+static void mmapUnalignedTests() {
+
+	signalmanager::alarm(60);
+
+	if (!memorymap::isSupported()) {
+		stdoutput.printf("memory maps not supported\n");
+		signalmanager::alarm(0);
+		return;
+	}
+
+	// create a file of eight 1k blocks
+	char	data[8192];
+	for (uint16_t i=0; i<sizeof(data); i++) {
+		data[i]=(char)(i%251);
+	}
+	file::remove(mmapfile);
+	file	fl;
+	test("create",fl.create(mmapfile,
+				permissions::parsePermString("rw-rw----")));
+	test("write",fl.write(data,sizeof(data))==(ssize_t)sizeof(data));
+	test("close",fl.close());
+
+	// read across the blocks at 5120 and 6144
+	file	rfl;
+	test("read, open",rfl.open(mmapfile,O_RDWR));
+	rfl.setMmapBufferingEnabled(true);
+	test("read, set read buffer size",rfl.setReadBufferSize(1024));
+	test("read, seek",rfl.setPositionRelativeToBeginning(5600)==5600);
+	char	buf[1024];
+	test("read, read 1024",rfl.read(buf,sizeof(buf))==(ssize_t)sizeof(buf));
+	test("read, data",!bytestring::compare(buf,data+5600,sizeof(buf)));
+	test("read, position",rfl.getPosition()==6624);
+	test("read, block offset",rfl.getCurrentBlockOffset()==6144);
+	test("read, block is mapped",rfl.isCurrentBlockMmapBuffered());
+	test("read, close",rfl.close());
+
+	// write inside the block at 5120
+	file	wfl;
+	test("write, open",wfl.open(mmapfile,O_RDWR));
+	wfl.setMmapBufferingEnabled(true);
+	test("write, set write buffer size",wfl.setWriteBufferSize(1024));
+	test("write, seek",wfl.setPositionRelativeToBeginning(5200)==5200);
+	test("write, write 10",wfl.write("0123456789",10)==10);
+	test("write, block is mapped",wfl.isCurrentBlockMmapBuffered());
+	test("write, close",wfl.close());
+
+	// the write is in place and the data around it is intact
+	char	contents[8192];
+	file	vfl;
+	test("verify, open",vfl.open(mmapfile,O_RDONLY));
+	test("verify, size",vfl.getSize()==(off64_t)sizeof(data));
+	test("verify, read file",
+		vfl.read(contents,sizeof(contents))==(ssize_t)sizeof(contents));
+	test("verify, before",!bytestring::compare(contents,data,5200));
+	test("verify, written",
+		!bytestring::compare(contents+5200,"0123456789",10));
+	test("verify, after",
+		!bytestring::compare(contents+5210,data+5210,
+						sizeof(data)-5210));
+	test("verify, close",vfl.close());
 
 	file::remove(mmapfile);
 	stdoutput.printf("\n");
@@ -4713,14 +4771,11 @@ static void largeOpen(file *fl, const char *name, bool readbuffer,
 	}
 }
 
-// check that the current block, the one holding "pos", is mapped, where maps
-// are supported and its offset allows
-static void largeMapped(file *fl, const char *name, bool usemmap,
-					int64_t pos, size_t buffersize) {
-	if (usemmap && buffersize && memorymap::isSupported()) {
+// check that the current block is mapped, where maps are supported
+static void largeMapped(file *fl, const char *name, bool usemmap) {
+	if (usemmap && memorymap::isSupported()) {
 		test(largeTitle(name,"block is mapped"),
-				fl->isCurrentBlockMmapBuffered()==
-				blockMappable(pos/buffersize*buffersize));
+				fl->isCurrentBlockMmapBuffered());
 	}
 }
 
@@ -4735,7 +4790,7 @@ static void largeRead(const char *name, size_t buffersize, bool usemmap,
 	test(largeTitle(name,"read"),fl.read(buf,len)==(ssize_t)len);
 	test(largeTitle(name,"data"),!bytestring::compare(buf,expected,len));
 	test(largeTitle(name,"position"),fl.getPosition()==pos+(int64_t)len);
-	largeMapped(&fl,name,usemmap,pos,buffersize);
+	largeMapped(&fl,name,usemmap);
 	test(largeTitle(name,"close"),fl.close());
 }
 
@@ -4748,7 +4803,7 @@ static void largeWrite(const char *name, size_t buffersize, bool usemmap,
 			fl.setPositionRelativeToBeginning(pos)==pos);
 	test(largeTitle(name,"write"),fl.write(data,len)==(ssize_t)len);
 	test(largeTitle(name,"position"),fl.getPosition()==pos+(int64_t)len);
-	largeMapped(&fl,name,usemmap,pos,buffersize);
+	largeMapped(&fl,name,usemmap);
 	test(largeTitle(name,"close"),fl.close());
 	stringbuffer	readname;
 	readname.append(name)->append(", read back");
@@ -5406,6 +5461,9 @@ int main(int argc, const char **argv) {
 
 		stdoutput.printf("\nmemory map reads and writes from the middle of a block\n");
 		mmapMidBlockTests();
+
+		stdoutput.printf("\nmemory map of blocks at unaligned offsets\n");
+		mmapUnalignedTests();
 
 		stdoutput.printf("\nmemory map close and reopen\n");
 		mmapCloseReopenTests();
