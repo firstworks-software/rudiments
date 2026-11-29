@@ -436,6 +436,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - fixed process::wait() exit status and handle inheritance, and
   process::spawn() handle leaks, on Windows
 - fixed environment::getValue() freeing its last return value on Windows
+- fixed environment on Windows to free its getValue() and setValue() strings at dll unload
 - fixed the Windows cgihttpserverapi to read stdin and write stdout in binary mode
 - fixed signalmanager::alarm() on Windows to end the process with no handler
 - fixed a Windows crash on read, write, seek, duplicate and truncate of a file that is not open

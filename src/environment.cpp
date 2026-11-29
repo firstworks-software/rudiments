@@ -26,6 +26,11 @@
 // LAME: not in the class
 static threadmutex	*_envmutex;
 
+#ifdef RUDIMENTS_HAVE__DUPENV_S
+	// LAME: not in the class
+	static dictionary<char *, char *>	*_envvalues=NULL;
+#endif
+
 #if defined(RUDIMENTS_HAVE_PUTENV) || defined(RUDIMENTS_HAVE__PUTENV)
 
 // When using putenv(), things are a lot more complicated...
@@ -75,25 +80,54 @@ static threadmutex	*_envmutex;
 // LAME: not in the class
 static dictionary<char *, char *>	*_envstrings;
 
+static void freeEnvStrings() {
+	if (_envstrings) {
+		for (listnode<char *> *node=_envstrings->getKeys()->getFirst();
+						node; node=node->getNext()) {
+			free((void *)_envstrings->getValue(node->getValue()));
+		}
+		delete _envstrings;
+		_envstrings=NULL;
+	}
+	#ifdef RUDIMENTS_HAVE__DUPENV_S
+		if (_envvalues) {
+			for (listnode<char *> *node=
+					_envvalues->getKeys()->getFirst();
+					node; node=node->getNext()) {
+				free((void *)_envvalues->getValue(
+							node->getValue()));
+			}
+			delete _envvalues;
+			_envvalues=NULL;
+		}
+	#endif
+}
+
+#ifdef _WIN32
+// Windows doesn't register exit() with atexit, so this object's
+// destructor frees the strings when the dll is unloaded.
+class envstringsfreer {
+	public:
+		~envstringsfreer() {
+			freeEnvStrings();
+		}
+};
+static envstringsfreer	_envstringsfreer;
+#endif
+
 void environment::init() {
 	_envstrings=new dictionary<char *, char *>;
 	_envstrings->setManageArrayKeys(true);
 
-	// On windows, the entire rudiments dll appears to have been unloaded
-	// before atexit functions are called, and it leads to all kinds of
-	// chaos.  Ideally this should be called when the dll is unloaded but
-	// that's tricky to do too.  For now it's just disabled.
+	// On windows, a static destructor frees the strings when the
+	// dll is unloaded, so exit() isn't registered here.
 	#ifndef _WIN32
 		process::registerExitHandler((void (*)(void))environment::exit);
 	#endif
 }
 
 void environment::exit() {
-	for (listnode<char *> *node=_envstrings->getKeys()->getFirst();
-						node; node=node->getNext()) {
-		free((void *)_envstrings->getValue(node->getValue()));
-	}
-	delete _envstrings;
+	freeEnvStrings();
 }
 
 bool environment::setValue(const char *variable, const char *value) {
@@ -152,11 +186,6 @@ void environment::init() {
 }
 #endif
 
-#ifdef RUDIMENTS_HAVE__DUPENV_S
-	// LAME: not in the class
-	static dictionary<char *, char *>	*_envvalues=NULL;
-#endif
-
 const char *environment::getValue(const char *variable) {
 	char	*retval=NULL;
 	if (_envmutex && !_envmutex->lock()) {
@@ -169,8 +198,8 @@ const char *environment::getValue(const char *variable) {
 			// callers of getValue() don't free what it returns and
 			// may keep it, as with getenv().  So keep one copy per
 			// variable, replaced only when the value changes.  The
-			// copies live until the process exits.  This is only
-			// thread-safe if a mutex was set.
+			// copies are freed when the dll is unloaded.  This is
+			// only thread-safe if a mutex was set.
 			char	*envval=NULL;
 			size_t	len;
 			if (!_dupenv_s(&envval,&len,variable) && envval) {
