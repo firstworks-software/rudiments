@@ -96,35 +96,31 @@ void urlhttprequest::initSkinVariables() {
 	pvt->_skinvariablevars=NULL;
 	pvt->_skinvariablevals=NULL;
 
-	// build the path from the application to the page
+	// build the path from the application to the page, with slashes
 	stringbuffer	path;
 	path.append(pvt->_skinstr.getString());
 	if (pvt->_modulestr.getSize()) {
-		path.append(slash);
+		path.append("/");
 		path.append(pvt->_modulestr.getString(),
 				pvt->_modulestr.getSize());
 	}
-	path.append(slash);
+	path.append("/");
 	path.append(pvt->_pagestr.getString(),pvt->_pagestr.getSize());
 
 	// iterate over the path, at each slash, try to parse an 
 	// skin file at that level
 	const char	*ptr1=path.getString();
-	const char	*docroot=getEnvironmentVariable("DOCUMENT_ROOT");
 	stringbuffer	skinvarfilename;
 	for (;;) {
-		if (*ptr1==slash || !*ptr1) {
+		if (*ptr1=='/' || !*ptr1) {
 			skinvarfilename.clear();
-			skinvarfilename.append(docroot)->append(slash);
-			if (pvt->_applicationstr.getSize()) {
-				skinvarfilename.append(
-					pvt->_applicationstr.getString(),
-					pvt->_applicationstr.getSize());
-				skinvarfilename.append(slash);
-			}
+			skinvarfilename.append(pvt->_applicationpath.getString(),
+					pvt->_applicationpath.getSize());
+			skinvarfilename.append(slash);
 			const char	*ptr2=path.getString();
 			while (ptr2!=ptr1) {
-				skinvarfilename.append(*ptr2);
+				// build file names with the os separator
+				skinvarfilename.append((*ptr2=='/')?slash:*ptr2);
 				ptr2++;
 			}
 			skinvarfilename.append(".var");
@@ -246,7 +242,7 @@ void urlhttprequest::initUrlVariables() {
 			index<scriptnamelistlength-1;
 			index++) {
 			if (index) {
-				pvt->_applicationstr.append(slash);
+				pvt->_applicationstr.append("/");
 			}
 			pvt->_applicationstr.append(scriptnamelist[index]);
 			pvt->_applicationpath.append(slash);
@@ -326,7 +322,7 @@ void urlhttprequest::initUrlVariables() {
 				index<pathinfolistlength-1;
 				index++) {
 			if (index>1) {
-				pvt->_modulestr.append(slash);
+				pvt->_modulestr.append("/");
 			}
 			pvt->_modulestr.append(pathinfolist[index]);
 			pvt->_modulepath.append(slash);

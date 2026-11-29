@@ -31,13 +31,13 @@ set outrc=%ERRORLEVEL%
 
 rem compare the lines that hold a path with the paths built from the current directory
 findstr /b /l /c:"DOCUMENT_ROOT=" /c:"application=" /c:"applicationPath=" /c:"programPath=" /c:"skinPath=" /c:"module=" /c:"modulePath=" /c:"pagePath=" testpr.out > testpr.paths
-rem The engine joins directories with the OS separator, a backslash on Windows, so application= and module= hold one.
+rem The engine joins application= and module= with a slash, and the paths with the OS separator.
 set "w1=DOCUMENT_ROOT=%CD%"
-set "w2=application=app1\app2"
+set "w2=application=app1/app2"
 set "w3=applicationPath=%CD%\app1\app2"
 set "w4=programPath=%CD%\app1\app2\pr.cgi"
 set "w5=skinPath=%CD%\app1\app2\default"
-set "w6=module=mod1\mod2"
+set "w6=module=mod1/mod2"
 set "w7=modulePath=%CD%\app1\app2\default\mod1\mod2"
 set "w8=pagePath=%CD%\app1\app2\default\mod1\mod2\pr.html"
 rem write the lines from variables, so & and ^ in the path stay literal

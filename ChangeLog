@@ -172,6 +172,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - removed configure tests for fdopen, vdprintf, and the FILE descriptor member
 
 ### Fixed
+- fixed urlhttprequest getApplication() and getModule() joining directories
+  with a backslash on Windows, they use a slash now
 - fixed two bugs in the bytestring fallbacks used on platforms whose
   libc lacks memmem()/memrchr(): findFirst() never tested the
   last position the needle could start at, so a needle at the
