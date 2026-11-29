@@ -2856,7 +2856,7 @@ static int	failseekfd=-1;
 typedef off_t	(*lseekfunc_t)(int,off_t,int);
 
 extern "C" off_t lseek(int fd, off_t offset, int whence) {
-	if (fd==failseekfd) {
+	if (failseekfd!=-1 && fd==failseekfd) {
 		error::setErrorNumber(EINVAL);
 		return -1;
 	}
@@ -2898,7 +2898,7 @@ extern "C" ssize_t read(int fd, void *buf, size_t count) {
 			return -1;
 		}
 	}
-	if (fd==failreadfd) {
+	if (failreadfd!=-1 && fd==failreadfd) {
 		if (failreadshort) {
 			if (count>failreadshort) {
 				count=failreadshort;
@@ -2945,7 +2945,7 @@ extern "C" void *mmap(void *addr, size_t length, int prot,
 // block device of size 0, as a real one does.  It passes every other call on
 // to the next definition.
 extern "C" int fstat(int fd, struct stat *st) {
-	if (fd==failstatfd) {
+	if (failstatfd!=-1 && fd==failstatfd) {
 		failstatfd=-1;
 		error::setErrorNumber(EIO);
 		return -1;
