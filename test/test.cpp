@@ -4,6 +4,7 @@
 #include <rudiments/process.h>
 #include <rudiments/datetime.h>
 #include <rudiments/error.h>
+#include <rudiments/charstring.h>
 
 void header(const char *title) {
 	stdoutput.printf("\n===============================================================================\n");
@@ -11,11 +12,15 @@ void header(const char *title) {
 
 	// start each program with no stale error
 	error::clearError();
+	error::clearNativeError();
 }
 
 void test(const char *printstring, bool result) {
-	// Writes below can change errno, so take it first.
+	// Writes below can change the errors, so take them first.
 	int32_t	errnum=error::getErrorNumber();
+#ifdef _WIN32
+	int32_t	nativeerrnum=error::getNativeErrorNumber();
+#endif
 	stdoutput.write("\t");
 	stdoutput.write(printstring);
 	stdoutput.write((result)?": success":": failed");
@@ -27,16 +32,30 @@ void test(const char *printstring, bool result) {
 			stdoutput.printf("%d: %s\n",errnum,err);
 			delete[] err;
 		}
+#ifdef _WIN32
+		if (nativeerrnum) {
+			error::setNativeErrorNumber(nativeerrnum);
+			char	*err=error::getNativeErrorString();
+			charstring::rightTrim(err);
+			stdoutput.printf("native %d: %s\n",
+					nativeerrnum,(err)?err:"");
+			delete[] err;
+		}
+#endif
 		process::exit(1);
 	}
-	// Clear errno after a passed case, so that a failed case
+	// Clear errors after a passed case, so that a failed case
 	// reports only an error that it set.
 	error::clearError();
+	error::clearNativeError();
 }
 
 void test(const wchar_t *printstring, bool result) {
-	// Writes below can change errno, so take it first.
+	// Writes below can change the errors, so take them first.
 	int32_t	errnum=error::getErrorNumber();
+#ifdef _WIN32
+	int32_t	nativeerrnum=error::getNativeErrorNumber();
+#endif
 	stdoutput.write("\t");
 	stdoutput.write(printstring);
 	stdoutput.write((result)?": success":": failed");
@@ -48,11 +67,22 @@ void test(const wchar_t *printstring, bool result) {
 			stdoutput.printf("%d: %s\n",errnum,err);
 			delete[] err;
 		}
+#ifdef _WIN32
+		if (nativeerrnum) {
+			error::setNativeErrorNumber(nativeerrnum);
+			char	*err=error::getNativeErrorString();
+			charstring::rightTrim(err);
+			stdoutput.printf("native %d: %s\n",
+					nativeerrnum,(err)?err:"");
+			delete[] err;
+		}
+#endif
 		process::exit(1);
 	}
-	// Clear errno after a passed case, so that a failed case
+	// Clear errors after a passed case, so that a failed case
 	// reports only an error that it set.
 	error::clearError();
+	error::clearNativeError();
 }
 
 void displayTime(datetime *start, datetime *end) {
