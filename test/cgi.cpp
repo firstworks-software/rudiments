@@ -9,8 +9,60 @@
 #include <rudiments/httpresponse.h>
 #include <rudiments/httpserverapimain.h>
 #include <rudiments/stdio.h>
+#ifdef _WIN32
+	#include <windows.h>
+	#include <malloc.h>
+#endif
+
+#ifdef _WIN32
+// Counts the busy blocks in the heap that the program and the dll share.
+// Returns false if the heap walk fails.
+static bool countHeapBlocks(uint64_t *count) {
+	HANDLE			heap=(HANDLE)_get_heap_handle();
+	PROCESS_HEAP_ENTRY	entry;
+	entry.lpData=NULL;
+	*count=0;
+	HeapLock(heap);
+	while (HeapWalk(heap,&entry)) {
+		if (entry.wFlags&PROCESS_HEAP_ENTRY_BUSY) {
+			(*count)++;
+		}
+	}
+	bool	result=(GetLastError()==ERROR_NO_MORE_ITEMS);
+	HeapUnlock(heap);
+	return result;
+}
+
+static bool		heapcheck=false;
+static uint64_t		heapblocks=0;
+#endif
 
 static bool httpModuleInit(httpserverapi *sapi) {
+#ifdef _WIN32
+	// Windows has no valgrind.  If HEAPCHECK is set, count the heap blocks
+	// here and in httpModuleExit(), and print the difference.  A warm-up
+	// request makes the one-time allocations first, so they are not
+	// counted.  The warm-up would read a POST body, so it runs only when
+	// HEAPCHECK is set.
+	heapcheck=(sapi->getEnvironmentVariable("HEAPCHECK")!=NULL);
+	if (heapcheck) {
+		{
+			urlhttprequest	req(sapi);
+		}
+
+		// The count misses the dll's allocations unless the dll uses
+		// this heap too, so check that one allocation in the dll adds
+		// one block.  If anything fails, print no count.
+		uint64_t	before=0;
+		uint64_t	after=0;
+		heapcheck=countHeapBlocks(&before);
+		char	*dllblock=charstring::duplicate("x");
+		heapcheck=countHeapBlocks(&after) &&
+				heapcheck && after==before+1;
+		delete[] dllblock;
+		heapcheck=countHeapBlocks(&heapblocks) && heapcheck;
+	}
+#endif
 	return true;
 }
 
@@ -162,5 +214,12 @@ static bool httpModuleMain(httpserverapi *sapi) {
 }
 
 static bool httpModuleExit(httpserverapi *sapi) {
+#ifdef _WIN32
+	uint64_t	count=0;
+	if (heapcheck && countHeapBlocks(&count)) {
+		stdoutput.printf("heapblocks=%lld\n",
+				(int64_t)(count-heapblocks));
+	}
+#endif
 	return true;
 }

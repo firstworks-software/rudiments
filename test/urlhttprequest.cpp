@@ -61,7 +61,8 @@ static void runCgi(const char *method,
 	// cmd.exe has no env -i or cat, so set (or clear) each variable and
 	// let this program copy what cgi.cgi leaves unread on stdin.  The copy
 	// runs only if cgi.cgi succeeds, so the exit status is cgi.cgi's.
-	cmd.append("set \"SCRIPT_NAME=/cgi.cgi\"&& "
+	cmd.append("set \"HEAPCHECK=\"&& "
+			"set \"SCRIPT_NAME=/cgi.cgi\"&& "
 			"set \"DOCUMENT_ROOT=.\"&& "
 			"set \"SERVER_NAME=localhost\"&& "
 			"set \"PATH_INFO=\"&& "
@@ -127,7 +128,8 @@ static void runCgiAccessCheck(const char *pathinfo,
 	// build the command
 	stringbuffer	cmd;
 #ifdef _WIN32
-	cmd.append("set \"SCRIPT_NAME=/skinvars/cgi.cgi\"&& "
+	cmd.append("set \"HEAPCHECK=\"&& "
+			"set \"SCRIPT_NAME=/skinvars/cgi.cgi\"&& "
 			"set \"DOCUMENT_ROOT=.\"&& "
 			"set \"SERVER_NAME=localhost\"&& "
 			"set \"CONTENT_TYPE=\"&& "
@@ -286,6 +288,56 @@ static bool runCgiUnderValgrind(const char *pathinfo,
 }
 
 #ifdef _WIN32
+// Runs cgi.cgi with HEAPCHECK set and the skin files that "pathinfo" selects
+// from skinvars/, and gets the count of heap blocks that the request left
+// allocated.  Returns false if cgi.cgi printed no count.
+static bool runCgiHeapCheck(const char *pathinfo,
+					cgirun *run, int64_t *blocks) {
+
+	*blocks=0;
+
+	// build the command
+	stringbuffer	cmd;
+	cmd.append("set \"HEAPCHECK=1\"&& "
+			"set \"SCRIPT_NAME=/skinvars/cgi.cgi\"&& "
+			"set \"DOCUMENT_ROOT=.\"&& "
+			"set \"SERVER_NAME=localhost\"&& "
+			"set \"REQUEST_METHOD=GET\"&& "
+			"set \"CONTENT_TYPE=\"&& "
+			"set \"CONTENT_LENGTH=\"&& "
+			"set \"QUERY_STRING=\"&& "
+			"set \"REMOTE_ADDR=\"&& "
+			"set \"HTTP_REFERER=\"&& ");
+	cmd.append("set \"PATH_INFO=")->append(pathinfo)->append("\"&& ");
+	cmd.append(CGI " > " OUTFILE " < nul 2> nul");
+
+	// run it
+	time_t	start=time(NULL);
+	int	result=system(cmd.getString());
+	run->elapsed=time(NULL)-start;
+	run->exitedcleanly=(result==0);
+	run->output=file::getContents(OUTFILE);
+	if (!run->output) {
+		run->output=charstring::duplicate("");
+	}
+	run->restsize=0;
+
+	file::remove(OUTFILE);
+
+	// get the count
+	const char	*count=charstring::findFirst(run->output,
+							"\nheapblocks=");
+	if (!count) {
+		return false;
+	}
+	count+=charstring::getLength("\nheapblocks=");
+	if (!character::isDigit(*count) && *count!='-') {
+		return false;
+	}
+	*blocks=charstring::convertToInteger(count);
+	return true;
+}
+
 static void alarmHandler(int32_t signum) {
 	stdoutput.printf("\ttimed out\n");
 	process::exit(1);
@@ -513,8 +565,41 @@ int main(int argc, const char **argv) {
 
 	// skin variable leaks
 #ifdef _WIN32
-	stdoutput.printf("\tskin variable leaks: skipped on Windows, "
-						"no valgrind\n");
+	// Windows has no valgrind, and its heap checks miss invalid reads and
+	// writes, so only the leaks are checked.
+	stdoutput.printf("\tskin variable memory errors: skipped on Windows, "
+						"no memory checker\n");
+
+	// A request leaves some heap blocks allocated even with no leak, so
+	// a run with no skin file gives the count to subtract.
+	int64_t	control=0;
+	bool	controlran=runCgiHeapCheck("/none/page",&run,&control);
+	delete[] run.output;
+
+	// two different skin variables
+	int64_t	blocks=0;
+	bool	ran=runCgiHeapCheck("/unique/page",&run,&blocks);
+	test("unique skin variables, exit status",run.exitedcleanly);
+	test("unique skin variables, uniquevar1",
+		hasLine(&run,"uniquevar1=uniqueval1"));
+	test("unique skin variables, uniquevar2",
+		hasLine(&run,"uniquevar2=uniqueval2"));
+	test("unique skin variables, no leak",
+		controlran && ran && blocks-control==0);
+	delete[] run.output;
+	stdoutput.printf("\n");
+
+	// one skin variable set twice
+	ran=runCgiHeapCheck("/repeat/page",&run,&blocks);
+	test("repeated skin variable, exit status",run.exitedcleanly);
+	test("repeated skin variable, last value",
+		hasLine(&run,"repeatvar=repeatval2") &&
+		!charstring::contains(run.output,"repeatval1"));
+	test("repeated skin variable, no leak",
+		controlran && ran && blocks-control==0);
+	delete[] run.output;
+	stdoutput.printf("\n");
+
 	return 0;
 #else
 	if (system("valgrind --version > /dev/null 2>&1")) {
