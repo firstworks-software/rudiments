@@ -161,6 +161,13 @@ static LONGLONG lockLength(LONGLONG start, off64_t len) {
 }
 #endif
 
+// get the allocation size, where the sdk has the call
+#if defined(RUDIMENTS_HAVE_WINDOWS_H) && \
+	defined(_MSC_VER) && _MSC_VER>=1500 && \
+	defined(_WIN32_WINNT) && _WIN32_WINNT>=0x0600
+	#define RUDIMENTS_FILE_ALLOCATION_SIZE
+#endif
+
 class fileprivate {
 	friend class file;
 	private:
@@ -174,6 +181,9 @@ class fileprivate {
 		#ifndef RUDIMENTS_HAVE_BLKSIZE_T
 			char		*_name;
 			blksize_t	_blocksize;
+		#endif
+		#if defined(RUDIMENTS_FILE_ALLOCATION_SIZE)
+			int64_t		_allocationsize;
 		#endif
 		bool	_getcurrentpropertiesonopen;
 };
@@ -190,6 +200,9 @@ file::file() : filedescriptor() {
 	#ifndef RUDIMENTS_HAVE_BLKSIZE_T
 		pvt->_name=NULL;
 		pvt->_blocksize=0;
+	#endif
+	#if defined(RUDIMENTS_FILE_ALLOCATION_SIZE)
+		pvt->_allocationsize=-1;
 	#endif
 	pvt->_getcurrentpropertiesonopen=true;
 	setIsStream(false);
@@ -958,6 +971,17 @@ bool file::getCurrentProperties() {
 			pvt->_st.st_dev=bhfi.dwVolumeSerialNumber;
 		}
 	#endif
+	#if defined(RUDIMENTS_FILE_ALLOCATION_SIZE)
+		// Windows has no st_blocks.  Get the allocation size for the
+		// block count.
+		FILE_STANDARD_INFO	fsi;
+		pvt->_allocationsize=-1;
+		if (GetFileInformationByHandleEx(
+				(HANDLE)getHandleFromFileDescriptor(fd()),
+				FileStandardInfo,&fsi,sizeof(fsi))==TRUE) {
+			pvt->_allocationsize=fsi.AllocationSize.QuadPart;
+		}
+	#endif
 	#if defined(RUDIMENTS_HAVE_GETSECURITYINFO)
 
 		// On Windows, the st_mode isn't set correctly.  Get the DACL
@@ -1021,9 +1045,13 @@ int64_t file::getBlockCount() {
 	#ifdef RUDIMENTS_HAVE_BLKCNT_T
 		return pvt->_st.st_blocks;
 	#else
-		off64_t		size=getSize();
-		blksize_t	blksize=getBlockSize();
-		return (size && blksize)?(size/blksize+1):0;
+		// count 512-byte units, as st_blocks does
+		#if defined(RUDIMENTS_FILE_ALLOCATION_SIZE)
+			if (pvt->_allocationsize>=0) {
+				return (pvt->_allocationsize+511)/512;
+			}
+		#endif
+		return ((int64_t)getSize()+511)/512;
 	#endif
 }
 

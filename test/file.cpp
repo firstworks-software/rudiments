@@ -4931,8 +4931,7 @@ static void largeOffsetGuardTests() {
 #ifdef FILETEST_SPARSE_GROW
 // A Windows truncate grows a file by writing zeros (the CRT _chsize_s), so the
 // test sets the sparse flag and grows the file with SetEndOfFile itself.  The
-// block count there is computed from the size, so the probe reads the
-// allocation size that Windows reports instead.
+// probe reads the allocation size that Windows reports.
 static const char	*largegrowtitle="grow probe";
 static const char	*largeblockstitle="get probe allocation";
 static const char	*largegrowagaintitle="grow probe again";
@@ -5044,8 +5043,8 @@ static void largeFileTests() {
 	// Skip where a grow allocates the space it adds, as it does on a
 	// filesystem with no sparse files.  The block count of a sparse file
 	// does not grow when the file grows, whatever the unit of the count.
-	// On a Windows build with no sparse grow above, the count is computed
-	// from the size, so it grows, and the test skips.
+	// On a Windows build with no sparse grow above, the truncate writes
+	// zeros, so the count grows, and the test skips.
 	// Each count is read from a reopened file, since a Windows network
 	// drive reports a stale size and block count for a few seconds after
 	// a truncate, on the handle that made it.

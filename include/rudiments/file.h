@@ -807,8 +807,8 @@ class RUDIMENTS_DLLSPEC file : public filedescriptor {
 		 *  systems don't support this. */
 		virtual blksize_t	getBlockSize();
 
-		/** Returns the number of blocks allocated for
-		 *  the file or -1 for systems don't support this. */
+		/** Returns the number of 512-byte blocks
+		 *  allocated for the file. */
 		virtual int64_t		getBlockCount();
 
 		/** Returns 1 if the file is a socket,
