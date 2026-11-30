@@ -77,6 +77,9 @@ for program in \
 	sys \
 	table \
 	templateengine \
+	testnoclose.sh \
+	testnoend.sh \
+	testpr.sh \
 	thread \
 	threadmutex \
 	tripledes \
