@@ -14,21 +14,26 @@
 							const char * > *vars);
 		void	replaceVariable(output *out,
 					char **buffer,
+					const char *endptr,
 					dictionary< const char *,
 							const char * > *vars,
 					bool escq, bool escdq);
 		bool	getBlockName(char **buffer,
+					const char *endptr,
 					stringbuffer *blockname,
 					dictionary< const char *,
 							const char * > *vars);
 		bool	getBlockLength(const char *blockname,
 					char **buffer,
+					const char *endptr,
 					uint64_t *blocklength);
 		bool	getIncludeFileName(char **buffer,
+					const char *endptr,
 					stringbuffer *filename,
 					dictionary< const char *,
 							const char * > *vars);
 		bool	getName(char **buffer,
+					const char *endptr,
 					stringbuffer *name,
 					dictionary< const char *,
 							const char * > *vars,

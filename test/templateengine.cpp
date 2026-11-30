@@ -7,7 +7,22 @@
 #include <rudiments/charstring.h>
 #include <rudiments/sys.h>
 #include <rudiments/stdio.h>
+#include <rudiments/bytestring.h>
+#include <rudiments/file.h>
+#include <rudiments/permissions.h>
+#include <rudiments/memorymap.h>
+#ifdef _WIN32
+	#include <windows.h>
+#endif
 #include "test.cpp"
+
+#if defined(MAP_ANONYMOUS)
+	#define GUARD_MAP_ANON	MAP_ANONYMOUS
+#elif defined(MAP_ANON)
+	#define GUARD_MAP_ANON	MAP_ANON
+#else
+	#define GUARD_MAP_ANON	0
+#endif
 
 struct parserresult {
 	bool		called;
@@ -82,6 +97,46 @@ static void testMatch(const char *value, const char *pattern,
 		test("parse fails",!retval);
 		test("parser not called",!result.called);
 	}
+}
+
+// parse the first "length" bytes of "text", and expect success and
+// output "expect" if "result" is true, or failure and an error that
+// contains "expect" if "result" is false
+static void testText(const char *text, uint64_t length,
+			dictionary<const char *,const char *> *vars,
+			bool result, const char *expect) {
+
+	templateengine	te;
+	stringbuffer	out;
+	bool	retval=te.parse(&out,text,length,NULL,vars);
+	if (result) {
+		test("parse succeeds",retval);
+		if (charstring::compare(out.getString(),expect)) {
+			stdoutput.printf("\toutput: \"%s\"\n",out.getString());
+		}
+		test("output",!charstring::compare(out.getString(),expect));
+	} else {
+		if (retval) {
+			stdoutput.printf("\toutput: \"%s\"\n",out.getString());
+		} else if (!charstring::contains(te.getError(),expect)) {
+			stdoutput.printf("\terror: %s",te.getError());
+		}
+		test("parse fails",!retval);
+		test("error",charstring::contains(te.getError(),expect));
+	}
+}
+
+// copy "text" into the last bytes before "guard", an unreadable page,
+// and parse it with its exact length
+static void testGuard(byte_t *guard, const char *text,
+			dictionary<const char *,const char *> *vars,
+			bool result, const char *expect) {
+
+	size_t	length=charstring::getLength(text);
+	char	*start=(char *)guard-length;
+	bytestring::copy(start,text,length);
+	stdoutput.printf("\t%s\n",text);
+	testText(start,length,vars,result,expect);
 }
 
 int main(int argc, const char **argv) {
@@ -189,6 +244,107 @@ int main(int argc, const char **argv) {
 			"/say \"hi\" (x86)/pr.html",true);
 	testMatch("/say \"hi\" (x86)","$dq(v)/pr.html",
 			"/say \"hi\" x86/pr.html",false);
+	stdoutput.printf("\n");
+
+	dictionary<const char *,const char *>	textvars;
+	textvars.setValue("var","value");
+
+	const char	*noend=
+			"getBlockLength(s1) failed: no end-of-block marker";
+	const char	*noname="getName() failed: no end-of-block marker";
+	const char	*block="<!-- start s1 -->abc<!-- end s1 -->TAIL";
+
+	// create a file to include
+	const char	*incfile="templateengine.inc";
+	file		inc;
+	test("create include file",
+		inc.create(incfile,permissions::parsePermString("rw-r--r--")));
+	test("write include file",inc.write("included")==8);
+	test("close include file",inc.close());
+
+	stdoutput.printf("block end marker past the length\n");
+	testText(block,20,&textvars,false,noend);
+	stdoutput.printf("\n");
+
+	stdoutput.printf("block end marker cut by the length\n");
+	testText(block,31,&textvars,false,noend);
+	stdoutput.printf("\n");
+
+	stdoutput.printf("block start marker cut by the length\n");
+	testText(block,13,&textvars,false,noname);
+	stdoutput.printf("\n");
+
+	stdoutput.printf("include marker cut by the length\n");
+	testText("<!-- include templateengine.inc -->TAIL",33,
+					&textvars,false,noname);
+	stdoutput.printf("\n");
+
+	stdoutput.printf("variable end cut by the length\n");
+	testText("$(var)",5,&textvars,true,"$(var");
+	stdoutput.printf("\n");
+
+	stdoutput.printf("include marker at the end of the text\n");
+	testText("a<!-- include templateengine.inc -->",36,
+					&textvars,true,"aincluded");
+	stdoutput.printf("\n");
+
+	stdoutput.printf("variable at the end of the text\n");
+	testText("a$(var)",7,&textvars,true,"avalue");
+	stdoutput.printf("\n");
+
+	file::remove(incfile);
+
+	// make two pages, the second one unreadable
+	stdoutput.printf("text before an unreadable page\n");
+	size_t	pagesize=sys::getPageSize();
+	byte_t	*pages=NULL;
+	bool	guarded=false;
+	#ifdef _WIN32
+	pages=(byte_t *)VirtualAlloc(NULL,2*pagesize,
+					MEM_RESERVE|MEM_COMMIT,PAGE_READWRITE);
+	DWORD	oldprot;
+	guarded=(pages && VirtualProtect(pages+pagesize,pagesize,
+						PAGE_NOACCESS,&oldprot));
+	#else
+	memorymap	mm;
+	if (mm.attach(-1,0,2*pagesize,PROT_READ|PROT_WRITE,
+					MAP_PRIVATE|GUARD_MAP_ANON)) {
+		pages=(byte_t *)mm.getData();
+		guarded=sys::setProtection(pages+pagesize,pagesize,PROT_NONE);
+	}
+	#endif
+
+	if (guarded) {
+		byte_t	*guard=pages+pagesize;
+		testGuard(guard,"plain text",&textvars,true,"plain text");
+		testGuard(guard,"<!-- start s1 -->abc<!-- end s1 -->",
+						&textvars,true,"abc");
+		testGuard(guard,"<!-- start s1 -->abc",&textvars,false,noend);
+		testGuard(guard,"<!-- start s1 -->abc<!-- end s1 ",
+						&textvars,false,noend);
+		testGuard(guard,"$(var",&textvars,true,"$(var");
+		testGuard(guard,"<!-- start s1",&textvars,false,noname);
+		testGuard(guard,"text$",&textvars,true,"text$");
+		testGuard(guard,"text<!-- ",&textvars,true,"text<!-- ");
+		testGuard(guard,"text<!-- incl",
+						&textvars,true,"text<!-- incl");
+		testGuard(guard,"<!-- start s1 -->abc<!-- ",
+						&textvars,false,noend);
+		testGuard(guard,"<!-- start s1 -->abc<!-- en",
+						&textvars,false,noend);
+	} else {
+		stdoutput.printf("\tno unreadable page could be made, "
+							"skipped\n");
+	}
+
+	// clean up
+	#ifdef _WIN32
+	if (pages) {
+		VirtualFree(pages,0,MEM_RELEASE);
+	}
+	#else
+	mm.detach();
+	#endif
 	stdoutput.printf("\n");
 
 	return 0;

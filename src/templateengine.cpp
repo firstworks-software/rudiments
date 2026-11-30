@@ -5,6 +5,7 @@
 #include <rudiments/templateengine.h>
 #include <rudiments/file.h>
 #include <rudiments/charstring.h>
+#include <rudiments/bytestring.h>
 #include <rudiments/error.h>
 
 #include <rudiments/memorymap.h>
@@ -380,36 +381,43 @@ bool templateengine::parse(
 	char	*endptr=(char *)block+blocklength;
 	while (buffer<endptr) {
 
-		// handle a variable replacement
-		if (!charstring::compare(buffer,
-					pvt->_varstart,
-					pvt->_varstartlen)) {
+		// get the number of bytes left
+		size_t	left=endptr-buffer;
 
-			replaceVariable(out,&buffer,vars,false,false);
+		// handle a variable replacement
+		if (left>=pvt->_varstartlen &&
+				!charstring::compare(buffer,
+						pvt->_varstart,
+						pvt->_varstartlen)) {
+
+			replaceVariable(out,&buffer,endptr,vars,false,false);
 
 		// handle quoted variable replacement
-		} else if (!charstring::compare(buffer,
-					pvt->_qvarstart,
-					pvt->_qvarstartlen)) {
+		} else if (left>=pvt->_qvarstartlen &&
+				!charstring::compare(buffer,
+						pvt->_qvarstart,
+						pvt->_qvarstartlen)) {
 
-			replaceVariable(out,&buffer,vars,true,false);
+			replaceVariable(out,&buffer,endptr,vars,true,false);
 
 		// handle double-quoted variable replacement
-		} else if (!charstring::compare(buffer,
-					pvt->_dqvarstart,
-					pvt->_dqvarstartlen)) {
+		} else if (left>=pvt->_dqvarstartlen &&
+				!charstring::compare(buffer,
+						pvt->_dqvarstart,
+						pvt->_dqvarstartlen)) {
 
-			replaceVariable(out,&buffer,vars,false,true);
+			replaceVariable(out,&buffer,endptr,vars,false,true);
 
 		// handle a block
 		} else if (!justvariables && 
+				left>=pvt->_blockstartstartlen &&
 				!charstring::compare(buffer,
 						pvt->_blockstartstart,
 						pvt->_blockstartstartlen)) {
 
 			// get the block name
 			stringbuffer	namestr;
-			if (!getBlockName(&buffer,&namestr,vars)) {
+			if (!getBlockName(&buffer,endptr,&namestr,vars)) {
 				return false;
 			}
 
@@ -417,7 +425,7 @@ bool templateengine::parse(
 			char		*blockbodyptr=buffer;
 			uint64_t	blockbodylen;
 			if (!getBlockLength(namestr.getString(),
-						&buffer,&blockbodylen) ||
+						&buffer,endptr,&blockbodylen) ||
 				!parseBlock(out,namestr.getString(),
 						blockbodyptr,blockbodylen,
 						blockparsers,vars)) {
@@ -426,6 +434,7 @@ bool templateengine::parse(
 
 		// handle an include
 		} else if (!justvariables && 
+				left>=pvt->_incstartlen &&
 				!charstring::compare(buffer,
 						pvt->_incstart,
 						pvt->_incstartlen)) {
@@ -433,7 +442,7 @@ bool templateengine::parse(
 			// get the filename and parse the file,
 			// return false on failure
 			stringbuffer	filename;
-			if (!getIncludeFileName(&buffer,&filename,vars) ||
+			if (!getIncludeFileName(&buffer,endptr,&filename,vars) ||
 				!parse(out,filename.getString(),
 						blockparsers,vars)) {
 				return false;
@@ -450,7 +459,7 @@ bool templateengine::parse(
 }
 
 void templateengine::replaceVariable(
-			output *out, char **buffer,
+			output *out, char **buffer, const char *endptr,
 			dictionary< const char *, const char * > *vars,
 			bool escq, bool escdq) {
 
@@ -479,7 +488,8 @@ void templateengine::replaceVariable(
 		endpatternlen=pvt->_varendlen;
 		start=*buffer+pvt->_varstartlen;
 	}
-	char	*end=charstring::findFirst(start,endpattern);
+	char	*end=(char *)bytestring::findFirst(start,endptr-start,
+						endpattern,endpatternlen);
 	if (vars && end) {
 		char		*var=charstring::duplicate(start,end-start);
 		const char	*repl;
@@ -532,6 +542,7 @@ void templateengine::replaceVariable(
 
 bool templateengine::getBlockName(
 			char **buffer,
+			const char *endptr,
 			stringbuffer *blockname,
 			dictionary< const char *, const char * > *vars) {
 
@@ -539,7 +550,7 @@ bool templateengine::getBlockName(
 	*buffer=*buffer+pvt->_blockstartstartlen;
 
 	// get the block name and perform replacements on it
-	if (!getName(buffer,blockname,vars,
+	if (!getName(buffer,endptr,blockname,vars,
 				pvt->_blockstartend,
 				pvt->_blockstartendlen)) {
 		if (!pvt->_err.getSize()) {
@@ -557,6 +568,7 @@ bool templateengine::getBlockName(
 
 bool templateengine::getBlockLength(const char *blockname,
 					char **buffer,
+					const char *endptr,
 					uint64_t *blocklength) {
 
 	// get the length between the block-start and block-end markers
@@ -564,15 +576,31 @@ bool templateengine::getBlockLength(const char *blockname,
 	uint64_t	len=0;
 	for (;;) {
 
+		// if we hit the end of the buffer then somebody forgot the
+		// end-block marker, so return false
+		if (*buffer>=endptr) {
+			if (!pvt->_err.getSize()) {
+				pvt->_err.printf(
+					"getBlockLength(%s) failed: "
+					"no end-of-block marker\n",blockname);
+			}
+			return false;
+		}
+
+		// get the number of bytes left
+		size_t	left=endptr-*buffer;
+
 		// look for nested blocks
-		if (!charstring::compare(*buffer,
-					pvt->_blockstartstart,
-					pvt->_blockstartstartlen)) {
+		if (left>=pvt->_blockstartstartlen &&
+				!charstring::compare(*buffer,
+						pvt->_blockstartstart,
+						pvt->_blockstartstartlen)) {
 
 			// if a nested block-start is found then increment depth
 			depth++;
 
-		} else if (!charstring::compare(*buffer,
+		} else if (left>=pvt->_blockendstartlen &&
+				!charstring::compare(*buffer,
 						pvt->_blockendstart,
 						pvt->_blockendstartlen)) {
 
@@ -580,8 +608,10 @@ bool templateengine::getBlockLength(const char *blockname,
 
 				// if this is not a nested block then skip to
 				// the end of it and return success
-				*buffer=charstring::findFirst(
-						*buffer,pvt->_blockendend);
+				*buffer=(char *)bytestring::findFirst(
+						*buffer,left,
+						pvt->_blockendend,
+						pvt->_blockendendlen);
 				if (*buffer) {
 					*buffer=*buffer+pvt->_blockendendlen;
 					*blocklength=len;
@@ -606,17 +636,6 @@ bool templateengine::getBlockLength(const char *blockname,
 			}
 		}
 
-		// if we hit the end of the buffer then somebody forgot the
-		// end-block marker, so return false
-		if (!**buffer) {
-			if (!pvt->_err.getSize()) {
-				pvt->_err.printf(
-					"getBlockLength(%s) failed: "
-					"no end-of-block marker\n",blockname);
-			}
-			return false;
-		}
-
 		// increment the length and keep going
 		len++;
 		(*buffer)++;
@@ -625,6 +644,7 @@ bool templateengine::getBlockLength(const char *blockname,
 
 bool templateengine::getIncludeFileName(
 			char **buffer,
+			const char *endptr,
 			stringbuffer *filename,
 			dictionary< const char *, const char * > *vars) {
 
@@ -632,7 +652,8 @@ bool templateengine::getIncludeFileName(
 	*buffer=*buffer+pvt->_incstartlen;
 
 	// get the filename and perform replacements on it
-	if (!getName(buffer,filename,vars,pvt->_incend,pvt->_incendlen)) {
+	if (!getName(buffer,endptr,filename,vars,
+				pvt->_incend,pvt->_incendlen)) {
 		if (!pvt->_err.getSize()) {
 			pvt->_err.printf(
 				"getIncludeFileName(%s) failed: "
@@ -649,6 +670,7 @@ bool templateengine::getIncludeFileName(
 
 bool templateengine::getName(
 			char **buffer,
+			const char *endptr,
 			stringbuffer *name,
 			dictionary< const char *, const char * > *vars,
 			const char *end,
@@ -659,7 +681,7 @@ bool templateengine::getName(
 	for (;;) {
 		// if we hit the end of the buffer, someone
 		// forgot the end of the block-end marker,  return false
-		if (!*(*buffer+endlen)) {
+		if ((size_t)(endptr-*buffer)<endlen) {
 			if (!pvt->_err.getSize()) {
 				pvt->_err.append("getName() failed: "
 						"no end-of-block marker\n");
