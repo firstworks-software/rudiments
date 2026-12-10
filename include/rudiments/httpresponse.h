@@ -248,7 +248,11 @@ class RUDIMENTS_DLLSPEC httpresponse : public output {
 		 *  error occurred. */
 		ssize_t	write(double number);
 
-		/** Writes "filebuffer" to the browser.*/
+		/** Writes "filebuffer" to the browser until the end of the
+		 *  file.  Returns the number of bytes written.  If an error
+		 *  occurs after some bytes were written, returns the number
+		 *  written so far with the error number set.  If an error
+		 *  occurs before any byte was written, returns RESULT_ERROR. */
 		ssize_t	write(file *filebuffer);
 
 	#include <rudiments/private/httpresponse.h>

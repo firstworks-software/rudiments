@@ -247,16 +247,16 @@ ssize_t httpresponse::write(file *filebuffer) {
 		ssize_t	size=filebuffer->read(buffer,sizeof(buffer));
 		int32_t	err=error::getErrorNumber();
 		if (size<=0) {
-			return size;
+			return (!size || count)?count:RESULT_ERROR;
 		}
 		if (size<(ssize_t)sizeof(buffer) && err && err!=EAGAIN) {
-			return RESULT_ERROR;
+			return (count)?count:RESULT_ERROR;
 		}
 		ssize_t	result=write(buffer,size);
 		if (result>=0) {
 			count+=result;
 		} else {
-			return result;
+			return (count)?count:result;
 		}
 		if (size<(ssize_t)sizeof(buffer)) {
 			break;

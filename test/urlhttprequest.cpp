@@ -418,6 +418,10 @@ int main(int argc, const char **argv) {
 		hasLine(&run,"rudiments cgi file output test line"));
 	test("urlencoded post, file output count",
 		getCount(&run,"fileoutput",&fileoutput) && fileoutput==36);
+	int64_t	fileoutput1024=0;
+	test("urlencoded post, 1024 byte file output count",
+		getCount(&run,"fileoutput1024",&fileoutput1024) &&
+						fileoutput1024==1024);
 	delete[] run.output;
 	stdoutput.printf("\n");
 

@@ -1,0 +1,16 @@
+rudiments cgi 1024 byte file output test line 00 --------------
+rudiments cgi 1024 byte file output test line 01 --------------
+rudiments cgi 1024 byte file output test line 02 --------------
+rudiments cgi 1024 byte file output test line 03 --------------
+rudiments cgi 1024 byte file output test line 04 --------------
+rudiments cgi 1024 byte file output test line 05 --------------
+rudiments cgi 1024 byte file output test line 06 --------------
+rudiments cgi 1024 byte file output test line 07 --------------
+rudiments cgi 1024 byte file output test line 08 --------------
+rudiments cgi 1024 byte file output test line 09 --------------
+rudiments cgi 1024 byte file output test line 10 --------------
+rudiments cgi 1024 byte file output test line 11 --------------
+rudiments cgi 1024 byte file output test line 12 --------------
+rudiments cgi 1024 byte file output test line 13 --------------
+rudiments cgi 1024 byte file output test line 14 --------------
+rudiments cgi 1024 byte file output test line 15 --------------

@@ -2,3 +2,4 @@ testpr-stdout.txt -text
 testnoend-stdout.txt -text
 testnoclose-stdout.txt -text
 cgi-file.txt -text
+cgi-file1024.txt -text

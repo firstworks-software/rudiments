@@ -118,6 +118,11 @@ static bool httpModuleMain(httpserverapi *sapi) {
 		ssize_t	size=resp.write(&f);
 		stdoutput.printf("fileoutput=%lld\n",(int64_t)size);
 	}
+	file	f1024;
+	if (f1024.open("cgi-file1024.txt",O_RDONLY|O_BINARY)) {
+		ssize_t	size=resp.write(&f1024);
+		stdoutput.printf("fileoutput1024=%lld\n",(int64_t)size);
+	}
 
 
 
