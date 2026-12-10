@@ -15,7 +15,44 @@
  * 
  *  If you need to get multiple properties or perform multiple operations,
  *  create an instance of the class, call open(), then use the non-static
- *  methods. */
+ *  methods.
+ *
+ *  On Windows, the lock, unlock, and lock check methods work as follows.
+ *
+ *  Locks belong to the file object, not to the process.  A lock that another
+ *  file object holds is in the way, even in the same process.
+ *
+ *  A lock replaces the locks that the file object holds in the same range,
+ *  but not atomically.  The object first releases its own locks in the range,
+ *  so another process can lock that range before the new lock is set.  A
+ *  blocking lock waits with those locks released.  When the object releases
+ *  a lock that is partly outside of the range, it sets the outside parts
+ *  again, without a wait.  If one of them cannot be set, then that part is
+ *  lost, the new lock is not set, and false is returned.  If the new lock
+ *  fails, then the object tries once to set its released locks again, without
+ *  a wait.  A part that another process locked in the meantime is lost.
+ *
+ *  An unlock releases only the locks that the file object holds.  The parts
+ *  of them outside of the range are set again, as for a lock.  An unlock of
+ *  a range where the object holds no lock returns true.
+ *
+ *  A lock check does not report the file object's own locks.  For each part
+ *  of the range that the object does not lock, the check sets the lock and
+ *  releases it at once, so another process can see a short lock.  A write
+ *  lock check does not see the read lock of another process in a part where
+ *  the object holds a read lock.
+ *
+ *  If a lock is in the way, then the "conf" parameters give the first part of
+ *  the range that could not be locked, not the lock in the way.
+ *  "confwhence" is SEEK_SET, "confstart" is the offset of the part from the
+ *  beginning of the file, and "conflen" is the length of the part.  "conflen"
+ *  is 0 if the requested length was 0 and the part ends at the end of the
+ *  range.  "conftype" is F_RDLCK for a write lock check if a read lock can be
+ *  set on the part, and F_WRLCK otherwise.
+ *
+ *  If the check fails for another reason, then "conftype" is F_UNLCK, and
+ *  the other "conf" parameters give the requested whence, start, and
+ *  length. */
 class RUDIMENTS_DLLSPEC file : public filedescriptor {
 	public:
 
@@ -213,7 +250,11 @@ class RUDIMENTS_DLLSPEC file : public filedescriptor {
 		 *  "confwhence" will contain the offset type of the lock
 		 *  (SEEK_SET, SEEK_CUR or SEEK_END), "confstart" will contain
 		 *  the starting offset for the lock and "conflen" will contain
-		 *  the number of bytes that are locked.  */
+		 *  the number of bytes that are locked.
+		 *
+		 *  On Windows, the check sets a short lock, and the "conf"
+		 *  parameters give other details.  See the notes on Windows in
+		 *  the description of this class. */
 		virtual bool	checkLockFile(int16_t type,
 						int16_t *conftype,
 						int16_t *confwhence,
@@ -256,7 +297,11 @@ class RUDIMENTS_DLLSPEC file : public filedescriptor {
 		 *  "confwhence" will contain the offset type of the lock
 		 *  (SEEK_SET, SEEK_CUR or SEEK_END), "confstart" will contain
 		 *  the starting offset for the lock and "conflen" will contain
-		 *  the number of bytes that are locked.  */
+		 *  the number of bytes that are locked.
+		 *
+		 *  On Windows, the check sets a short lock, and the "conf"
+		 *  parameters give other details.  See the notes on Windows in
+		 *  the description of this class. */
 		virtual bool	checkLockRegion(int16_t type,
 						off64_t start,
 						off64_t len,

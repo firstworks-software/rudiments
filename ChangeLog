@@ -465,7 +465,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - fixed test/testall.sh to run testpr.sh, testnoend.sh and testnoclose.sh
 - fixed file::createFifo() on Windows to fail with ENOSYS
 - fixed file::getBlockCount() on Windows
-- fixed the file lock checks to return false on a conflicting lock on unix
+- fixed the file lock checks on unix and Windows, and made Windows file locks
+  replace the file object's own lock
 - fixed templateengine parse() overread at a missing end marker
 - fixed httpresponse::write(file *) returning 0 instead of the bytes
   written when the file size is a multiple of 1024

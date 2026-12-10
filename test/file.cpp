@@ -4851,6 +4851,149 @@ static void lockCheckOtherProcessTests() {
 }
 #endif
 
+#if defined(_WIN32) && defined(F_WRLCK)
+// locks over the file object's own locks, and lock checks, on Windows, for
+// #11255 windows - file::checkLock always returns false, with no error code
+// and the conflict values unset, and #11314 windows - file::lockRegion and
+// the other waiting locks wait forever when the same file object already
+// holds a lock in the way
+static void ownLockTests() {
+
+	// the alarm ends the process if a waiting lock hangs
+	signalmanager::alarm(60);
+
+	int16_t	conftype;
+	int16_t	confwhence;
+	off64_t	confstart;
+	off64_t	conflen;
+
+	// create a file, and open it again in a second file object
+	char	data[40];
+	for (uint16_t i=0; i<sizeof(data); i++) {
+		data[i]='a'+i%26;
+	}
+	file::remove(seekfile);
+	file	fl;
+	file	ofl;
+	test("create",fl.create(seekfile,
+				permissions::parsePermString("rw-rw----")));
+	test("write",fl.write(data,sizeof(data))==(ssize_t)sizeof(data));
+	test("open other",ofl.open(seekfile,O_RDWR));
+
+	// a write lock replaces the object's own read lock
+	test("read lock",fl.tryLockRegion(F_RDLCK,0,10));
+	test("write lock over own read lock",fl.tryLockRegion(F_WRLCK,0,10));
+	test("other read lock fails",!ofl.tryLockRegion(F_RDLCK,0,10));
+
+	// a read lock replaces the object's own write lock
+	test("read lock over own write lock",fl.tryLockRegion(F_RDLCK,0,10));
+	test("other read lock",ofl.tryLockRegion(F_RDLCK,0,10));
+	test("other unlock",ofl.unlockRegion(0,10));
+	test("other write lock fails",!ofl.tryLockRegion(F_WRLCK,0,10));
+	test("unlock",fl.unlockRegion(0,10));
+	test("other write lock after unlock",ofl.tryLockRegion(F_WRLCK,0,10));
+	test("other unlock",ofl.unlockRegion(0,10));
+
+	// a lock over part of an own lock leaves the parts outside of it
+	test("write lock 0-30",fl.tryLockRegion(F_WRLCK,0,30));
+	test("read lock 10-20",fl.tryLockRegion(F_RDLCK,10,10));
+	test("other read lock 0-10 fails",!ofl.tryLockRegion(F_RDLCK,0,10));
+	test("other read lock 20-30 fails",!ofl.tryLockRegion(F_RDLCK,20,10));
+	test("other read lock 10-20",ofl.tryLockRegion(F_RDLCK,10,10));
+	test("other unlock 10-20",ofl.unlockRegion(10,10));
+	test("other write lock 10-20 fails",!ofl.tryLockRegion(F_WRLCK,10,10));
+
+	// an unlock of part of an own lock leaves the parts outside of it
+	test("unlock 10-20",fl.unlockRegion(10,10));
+	test("other write lock 10-20",ofl.tryLockRegion(F_WRLCK,10,10));
+	test("other unlock 10-20",ofl.unlockRegion(10,10));
+	test("other read lock 0-10 still fails",
+				!ofl.tryLockRegion(F_RDLCK,0,10));
+	test("unlock 0-30",fl.unlockRegion(0,30));
+	test("other write lock 0-30",ofl.tryLockRegion(F_WRLCK,0,30));
+	test("other unlock 0-30",ofl.unlockRegion(0,30));
+
+	// an unlock where the object holds no lock
+	test("unlock with no lock",fl.unlockRegion(30,5));
+
+	// A waiting lock over an own lock would hang if it waited on that
+	// lock, so it runs only if the same replace without a wait works.
+	test("read lock",fl.tryLockRegion(F_RDLCK,0,10));
+	bool	tried=fl.tryLockRegion(F_WRLCK,0,10);
+	test("try write lock over own read lock",tried);
+	if (tried) {
+		test("read lock over own write lock",
+					fl.tryLockRegion(F_RDLCK,0,10));
+		test("waiting write lock over own read lock",
+					fl.lockRegion(F_WRLCK,0,10));
+		test("waiting read lock over own write lock",
+					fl.lockRegion(F_RDLCK,0,10));
+		test("other read lock",ofl.tryLockRegion(F_RDLCK,0,10));
+		test("other unlock",ofl.unlockRegion(0,10));
+	}
+
+	// a check over the object's own lock returns true and keeps the lock
+	test("write lock",fl.tryLockRegion(F_WRLCK,0,10));
+	test("check over own write lock",
+			fl.checkLockRegion(F_WRLCK,0,20,&conftype,&confwhence,
+						&confstart,&conflen) &&
+			conftype==F_UNLCK);
+	test("other read lock still fails",!ofl.tryLockRegion(F_RDLCK,0,10));
+	test("other write lock after check",ofl.tryLockRegion(F_WRLCK,10,10));
+
+	// a check from another object over a write lock
+	test("other check of read lock",
+			!ofl.checkLockRegion(F_RDLCK,0,20,&conftype,&confwhence,
+						&confstart,&conflen) &&
+			conftype==F_WRLCK && confwhence==SEEK_SET &&
+			confstart==0 && conflen==10);
+	test("other check of write lock",
+			!ofl.checkLockRegion(F_WRLCK,0,20,&conftype,&confwhence,
+						&confstart,&conflen) &&
+			conftype==F_WRLCK && confwhence==SEEK_SET &&
+			confstart==0 && conflen==10);
+	test("other check of remainder",
+			!ofl.checkLockRemainder(F_WRLCK,5,&conftype,
+						&confwhence,&confstart,
+						&conflen) &&
+			conftype==F_WRLCK && confwhence==SEEK_SET &&
+			confstart==5 && conflen==5);
+	test("other check past own lock",
+			ofl.checkLockRegion(F_WRLCK,10,30,&conftype,&confwhence,
+						&confstart,&conflen) &&
+			conftype==F_UNLCK);
+	test("other unlock",ofl.unlockRegion(10,10));
+
+	// a check from another object over a read lock
+	test("read lock over own write lock",fl.tryLockRegion(F_RDLCK,0,10));
+	test("other check of read lock",
+			ofl.checkLockRegion(F_RDLCK,0,20,&conftype,&confwhence,
+						&confstart,&conflen));
+	test("other check of write lock",
+			!ofl.checkLockRegion(F_WRLCK,0,20,&conftype,&confwhence,
+						&confstart,&conflen) &&
+			conftype==F_RDLCK && confwhence==SEEK_SET &&
+			confstart==0 && conflen==20);
+	test("other check of write lock to the end",
+			!ofl.checkLockRemainder(F_WRLCK,0,&conftype,
+						&confwhence,&confstart,
+						&conflen) &&
+			conftype==F_RDLCK && confwhence==SEEK_SET &&
+			confstart==0 && conflen==0);
+	test("other write lock after checks",ofl.tryLockRegion(F_WRLCK,10,30));
+	test("other unlock",ofl.unlockRegion(10,30));
+
+	// clean up
+	test("unlock",fl.unlockRegion(0,10));
+	test("close other",ofl.close());
+	test("close",fl.close());
+	file::remove(seekfile);
+	stdoutput.printf("\n");
+
+	signalmanager::alarm(0);
+}
+#endif
+
 static stringbuffer	largetitle;
 
 static const char *largeTitle(const char *name, const char *check) {
@@ -5212,16 +5355,9 @@ static void largeFileTests() {
 	int16_t	confwhence;
 	off64_t	confstart;
 	off64_t	conflen;
-	// #11255 windows - file::checkLock always returns false, with no
-	// error code and the conflict values unset
-	#ifdef _WIN32
-	bool	checked=false;
-	#else
-	bool	checked=true;
-	#endif
 	test("check lock region",lfl.checkLockRegion(F_WRLCK,pos,100,
 					&conftype,&confwhence,
-					&confstart,&conflen)==checked);
+					&confstart,&conflen));
 	test("unlock region",lfl.unlockRegion(pos,100));
 	#endif
 	#ifdef RUDIMENTS_HAVE_POSIX_FALLOCATE
@@ -5658,6 +5794,11 @@ int main(int argc, const char **argv) {
 		lockCheckOtherProcessTests();
 		#else
 		stdoutput.printf("fcntl() locks or fork() not supported\n");
+		#endif
+
+		#if defined(_WIN32) && defined(F_WRLCK)
+		stdoutput.printf("\nlocks over the file object's own locks\n");
+		ownLockTests();
 		#endif
 
 		stdoutput.printf("\noffsets past 4 GiB with a 32-bit off_t\n");

@@ -32,12 +32,16 @@ int main(int argc, const char **argv) {
 	int16_t		confwhence;
 	off64_t		confstart;
 	off64_t		conflen;
-	if (!f.checkLockRegion(F_WRLCK,0,10,
+	if (f.checkLockRegion(F_WRLCK,0,10,
 				&conftype,&confwhence,
 				&confstart,&conflen)) {
+		stdoutput.write("can write-lock bytes 0-10\n");
+	} else if (conftype!=F_UNLCK) {
 		stdoutput.printf("cannot write-lock: "
 				"conflicting lock at %lld for %lld bytes\n",
 				confstart,conflen);
+	} else {
+		stdoutput.write("lock check failed\n");
 	}
 
 	// unlock the region

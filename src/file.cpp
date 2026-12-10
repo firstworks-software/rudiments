@@ -159,6 +159,182 @@ static LONGLONG lockLength(LONGLONG start, off64_t len) {
 	}
 	return (LONGLONG)(~(ULONGLONG)0-(ULONGLONG)start);
 }
+
+// a lock that the file object holds, from start up to but not including end
+struct fileownlock {
+	ULONGLONG	start;
+	ULONGLONG	end;
+	bool		exclusive;
+};
+
+// The locks that the file object holds on "handle".  They never overlap.
+// Windows stacks a lock on a range that the same handle already locks, and
+// takes one unlock for each lock, so lock() releases the overlapped parts
+// before it takes the new lock.
+struct fileownlocks {
+	HANDLE		handle;
+	fileownlock	*locks;
+	uint32_t	count;
+	uint32_t	size;
+};
+
+static void ownLocksInit(fileownlocks *ol) {
+	ol->handle=NULL;
+	ol->locks=NULL;
+	ol->count=0;
+	ol->size=0;
+}
+
+// forget the locks if they were taken on another handle
+static void ownLocksCheckHandle(fileownlocks *ol, HANDLE handle) {
+	if (ol->handle!=handle) {
+		ol->handle=handle;
+		ol->count=0;
+	}
+}
+
+static void ownLocksAdd(fileownlocks *ol,
+			ULONGLONG start,
+			ULONGLONG end,
+			bool exclusive) {
+	if (ol->count==ol->size) {
+		uint32_t	newsize=(ol->size)?ol->size*2:4;
+		fileownlock	*newlocks=new fileownlock[newsize];
+		for (uint32_t i=0; i<ol->count; i++) {
+			newlocks[i]=ol->locks[i];
+		}
+		delete[] ol->locks;
+		ol->locks=newlocks;
+		ol->size=newsize;
+	}
+	ol->locks[ol->count].start=start;
+	ol->locks[ol->count].end=end;
+	ol->locks[ol->count].exclusive=exclusive;
+	ol->count++;
+}
+
+static void ownLocksRemove(fileownlocks *ol, uint32_t index) {
+	ol->count--;
+	ol->locks[index]=ol->locks[ol->count];
+}
+
+static bool lockPart(HANDLE handle,
+			ULONGLONG start,
+			ULONGLONG end,
+			bool exclusive,
+			bool wait) {
+	OVERLAPPED	ov;
+	bytestring::zero((void *)&ov,sizeof(ov));
+	ov.Offset=(DWORD)start;
+	ov.OffsetHigh=(DWORD)(start>>32);
+	ULONGLONG	len=end-start;
+	DWORD		flags=((exclusive)?LOCKFILE_EXCLUSIVE_LOCK:0)|
+				((wait)?0:LOCKFILE_FAIL_IMMEDIATELY);
+	return LockFileEx(handle,flags,0,
+				(DWORD)len,(DWORD)(len>>32),&ov)!=FALSE;
+}
+
+static bool unlockPart(HANDLE handle, ULONGLONG start, ULONGLONG end) {
+	ULONGLONG	len=end-start;
+	return UnlockFile(handle,(DWORD)start,(DWORD)(start>>32),
+				(DWORD)len,(DWORD)(len>>32))!=FALSE;
+}
+
+// Releases the parts of the object's own locks that overlap start to end and
+// sets the parts outside of it again, without a wait.  Adds the released
+// parts to "released", if it is not NULL.  A part that cannot be set again is
+// lost.  On a failure, the list still holds what is really locked, and the
+// error of the first failure is kept.
+static bool releaseOwnLocks(fileownlocks *ol,
+				ULONGLONG start,
+				ULONGLONG end,
+				fileownlocks *released) {
+	DWORD		err=0;
+	uint32_t	i=0;
+	while (i<ol->count) {
+
+		fileownlock	l=ol->locks[i];
+		if (l.end<=start || l.start>=end) {
+			i++;
+			continue;
+		}
+
+		// release the lock, or forget it if it is not held
+		if (!unlockPart(ol->handle,l.start,l.end)) {
+			if (GetLastError()!=ERROR_NOT_LOCKED) {
+				if (!err) {
+					err=GetLastError();
+				}
+				i++;
+				continue;
+			}
+			ownLocksRemove(ol,i);
+			continue;
+		}
+		ownLocksRemove(ol,i);
+		if (released) {
+			ownLocksAdd(released,(l.start>start)?l.start:start,
+						(l.end<end)?l.end:end,
+						l.exclusive);
+		}
+
+		// set the parts outside the range again
+		if (l.start<start) {
+			if (lockPart(ol->handle,l.start,start,
+						l.exclusive,false)) {
+				ownLocksAdd(ol,l.start,start,l.exclusive);
+			} else if (!err) {
+				err=GetLastError();
+			}
+		}
+		if (l.end>end) {
+			if (lockPart(ol->handle,end,l.end,
+						l.exclusive,false)) {
+				ownLocksAdd(ol,end,l.end,l.exclusive);
+			} else if (!err) {
+				err=GetLastError();
+			}
+		}
+	}
+	if (err) {
+		SetLastError(err);
+		return false;
+	}
+	return true;
+}
+
+// Finds the next part of "pos" to "end" that no own lock covers.  Moves "pos"
+// to its start and sets "partend" to its end.  Returns false if there is none.
+static bool uncoveredPart(fileownlocks *ol,
+				ULONGLONG *pos,
+				ULONGLONG end,
+				ULONGLONG *partend) {
+
+	// skip the own locks at pos
+	bool	moved=true;
+	while (moved) {
+		moved=false;
+		for (uint32_t i=0; i<ol->count; i++) {
+			if (ol->locks[i].start<=*pos &&
+					ol->locks[i].end>*pos) {
+				*pos=ol->locks[i].end;
+				moved=true;
+			}
+		}
+	}
+	if (*pos>=end) {
+		return false;
+	}
+
+	// end the part at the next own lock
+	*partend=end;
+	for (uint32_t i=0; i<ol->count; i++) {
+		if (ol->locks[i].start>*pos && ol->locks[i].start<*partend) {
+			*partend=ol->locks[i].start;
+		}
+	}
+	return true;
+}
 #endif
 
 // get the allocation size, where the sdk has the call
@@ -185,6 +361,9 @@ class fileprivate {
 		#if defined(RUDIMENTS_FILE_ALLOCATION_SIZE)
 			int64_t		_allocationsize;
 		#endif
+		#ifdef RUDIMENTS_HAVE_LOCKFILEEX
+			fileownlocks	_ownlocks;
+		#endif
 		bool	_getcurrentpropertiesonopen;
 };
 
@@ -203,6 +382,9 @@ file::file() : filedescriptor() {
 	#endif
 	#if defined(RUDIMENTS_FILE_ALLOCATION_SIZE)
 		pvt->_allocationsize=-1;
+	#endif
+	#ifdef RUDIMENTS_HAVE_LOCKFILEEX
+		ownLocksInit(&pvt->_ownlocks);
 	#endif
 	pvt->_getcurrentpropertiesonopen=true;
 	setIsStream(false);
@@ -225,6 +407,10 @@ file::~file() {
 		}
 	#endif
 
+	#ifdef RUDIMENTS_HAVE_LOCKFILEEX
+		delete[] pvt->_ownlocks.locks;
+	#endif
+
 	fileprivate	*tmppvt=pvt;
 	pvt=NULL;
 	delete tmppvt;
@@ -241,6 +427,12 @@ bool file::createFile(const char *name, mode_t perms) {
 
 bool file::lowLevelOpen(const char *name, int32_t flags,
 				mode_t perms, bool useperms) {
+
+	#ifdef RUDIMENTS_HAVE_LOCKFILEEX
+		// the old handle's locks are gone
+		pvt->_ownlocks.handle=NULL;
+		pvt->_ownlocks.count=0;
+	#endif
 
 	// don't allow create without perms
 	if (flags&O_CREAT && (!perms || !useperms)) {
@@ -1194,6 +1386,13 @@ bool file::lock(int32_t method, int16_t type,
 		lck.l_len=len;
 		return !fCntl(method,reinterpret_cast<long>(&lck));
 	#elif defined(RUDIMENTS_HAVE_LOCKFILEEX)
+		if (type==F_UNLCK) {
+			return unlock(whence,start,len);
+		}
+		if ((type!=F_RDLCK && type!=F_WRLCK) || len<0) {
+			error::setErrorNumber(EINVAL);
+			return false;
+		}
 		off64_t	cur=getPosition();
 		if (cur==-1) {
 			return false;
@@ -1206,21 +1405,35 @@ bool file::lock(int32_t method, int16_t type,
 		if (setPositionRelativeToBeginning(cur)==-1) {
 			return false;
 		}
-		OVERLAPPED	ol;
-		bytestring::zero((void *)&ol,sizeof(ol));
-		ol.Offset=lockstart.LowPart;
-		ol.OffsetHigh=lockstart.HighPart;
-		LARGE_INTEGER	locklength;
-		locklength.QuadPart=lockLength(lockstart.QuadPart,len);
-		DWORD	flags=
-			((type&F_WRLCK)?LOCKFILE_EXCLUSIVE_LOCK:0)|
-			((method==F_SETLK)?LOCKFILE_FAIL_IMMEDIATELY:0);
-		return LockFileEx((HANDLE)getHandleFromFileDescriptor(fd()),
-					flags,
-					0,
-					locklength.LowPart,
-					locklength.HighPart,
-					&ol)!=FALSE;
+		HANDLE		h=(HANDLE)getHandleFromFileDescriptor(fd());
+		fileownlocks	*ol=&pvt->_ownlocks;
+		ownLocksCheckHandle(ol,h);
+		ULONGLONG	s=(ULONGLONG)lockstart.QuadPart;
+		ULONGLONG	e=s+lockLength(lockstart.QuadPart,len);
+
+		// release the own locks in the range, then take the new lock
+		fileownlocks	released;
+		ownLocksInit(&released);
+		bool	result=(releaseOwnLocks(ol,s,e,&released) &&
+				lockPart(h,s,e,type==F_WRLCK,method!=F_SETLK));
+		if (result) {
+			ownLocksAdd(ol,s,e,type==F_WRLCK);
+		} else {
+
+			// set the released own locks again
+			DWORD	err=GetLastError();
+			for (uint32_t i=0; i<released.count; i++) {
+				fileownlock	*l=&released.locks[i];
+				if (lockPart(h,l->start,l->end,
+						l->exclusive,false)) {
+					ownLocksAdd(ol,l->start,l->end,
+							l->exclusive);
+				}
+			}
+			SetLastError(err);
+		}
+		delete[] released.locks;
+		return result;
 	#else
 		#error no fcntl, LockFile or anything like it
 	#endif
@@ -1246,9 +1459,66 @@ bool file::checkLock(int16_t type, int16_t whence,
 		*conflen=lck.l_len;
 		return (!result && lck.l_type==F_UNLCK);
 	#elif defined(RUDIMENTS_HAVE_LOCKFILEEX)
-		// Windows doesn't appear to support this at all.
-		// I guess we'll return false, meaning not locked.
-		return false;
+
+		// return the request, with F_UNLCK, unless a lock is in the way
+		*conftype=F_UNLCK;
+		*confwhence=whence;
+		*confstart=start;
+		*conflen=len;
+
+		if ((type!=F_RDLCK && type!=F_WRLCK) || len<0) {
+			error::setErrorNumber(EINVAL);
+			return false;
+		}
+		off64_t	cur=getPosition();
+		if (cur==-1) {
+			return false;
+		}
+		LARGE_INTEGER	lockstart;
+		lockstart.QuadPart=lseek(start,whence);
+		if (lockstart.QuadPart==-1) {
+			return false;
+		}
+		if (setPositionRelativeToBeginning(cur)==-1) {
+			return false;
+		}
+		HANDLE		h=(HANDLE)getHandleFromFileDescriptor(fd());
+		fileownlocks	*ol=&pvt->_ownlocks;
+		ownLocksCheckHandle(ol,h);
+		ULONGLONG	pos=(ULONGLONG)lockstart.QuadPart;
+		ULONGLONG	e=pos+lockLength(lockstart.QuadPart,len);
+		bool		exclusive=(type==F_WRLCK);
+
+		// Windows can't report a lock without taking it, so take each
+		// part that no own lock covers, and release it at once.
+		ULONGLONG	partend;
+		while (uncoveredPart(ol,&pos,e,&partend)) {
+
+			if (lockPart(h,pos,partend,exclusive,false)) {
+				if (!unlockPart(h,pos,partend)) {
+					return false;
+				}
+				pos=partend;
+				continue;
+			}
+			DWORD	err=GetLastError();
+			if (err!=ERROR_LOCK_VIOLATION) {
+				return false;
+			}
+
+			// a shared lock fits where a read lock is in the way
+			*conftype=F_WRLCK;
+			if (exclusive && lockPart(h,pos,partend,false,false)) {
+				unlockPart(h,pos,partend);
+				*conftype=F_RDLCK;
+			}
+			*confwhence=SEEK_SET;
+			*confstart=(off64_t)pos;
+			*conflen=(!len && partend==e)?0:(off64_t)(partend-pos);
+			SetLastError(err);
+			return false;
+		}
+		return true;
 	#else
 		#error no fcntl(F_GETLK), LockFile or anything like it
 	#endif
@@ -1266,6 +1536,10 @@ bool file::unlock(int16_t whence, off64_t start, off64_t len) {
 		lck.l_len=len;
 		return !fCntl(F_SETLK,reinterpret_cast<long>(&lck));
 	#elif defined(RUDIMENTS_HAVE_LOCKFILEEX)
+		if (len<0) {
+			error::setErrorNumber(EINVAL);
+			return false;
+		}
 		off64_t	cur=getPosition();
 		if (cur==-1) {
 			return false;
@@ -1278,13 +1552,12 @@ bool file::unlock(int16_t whence, off64_t start, off64_t len) {
 		if (setPositionRelativeToBeginning(cur)==-1) {
 			return false;
 		}
-		LARGE_INTEGER	locklength;
-		locklength.QuadPart=lockLength(lockstart.QuadPart,len);
-		return UnlockFile((HANDLE)getHandleFromFileDescriptor(fd()),
-					lockstart.LowPart,
-					lockstart.HighPart,
-					locklength.LowPart,
-					locklength.HighPart)!=FALSE;
+		HANDLE		h=(HANDLE)getHandleFromFileDescriptor(fd());
+		fileownlocks	*ol=&pvt->_ownlocks;
+		ownLocksCheckHandle(ol,h);
+		ULONGLONG	s=(ULONGLONG)lockstart.QuadPart;
+		ULONGLONG	e=s+lockLength(lockstart.QuadPart,len);
+		return releaseOwnLocks(ol,s,e,NULL);
 	#else
 		#error no fcntl, UnlockFile or anything like it
 	#endif
