@@ -46,9 +46,6 @@ class signalhandlerprivate {
 		#if defined(RUDIMENTS_HAVE_SETCONSOLECTRLHANDLER)
 			static void	(*_ctrlhandler)(int32_t);
 			static BOOL WINAPI	_ctrlHandler(DWORD ctrltype);
-			static void	(*_crashhandler)(int32_t);
-			static LONG WINAPI	_sigsegvFilter(
-						struct _EXCEPTION_POINTERS *ei);
 			static HANDLE 	_timer;
 			static void	(*_alarmhandler)(int32_t);
 			static LONG	_alarmblocked;
@@ -56,6 +53,13 @@ class signalhandlerprivate {
 			static VOID CALLBACK	_alarmHandler(PVOID aPrameter,
 						BOOLEAN timerorwaitfired);
 			static void	_alarmAction();
+		#endif
+		#if defined(RUDIMENTS_HAVE_SETUNHANDLEDEXCEPTIONFILTER)
+			static void	(*_crashhandler[NSIG])(int32_t);
+			static bool	_crashblocked[NSIG];
+			static int32_t	_crashSignal(DWORD code);
+			static LONG WINAPI	_crashFilter(
+						struct _EXCEPTION_POINTERS *ei);
 		#endif
 };
 
@@ -386,6 +390,17 @@ bool signalmanager::ignoreSignals(signalset *sset) {
 				}
 			}
 		#endif
+		#if defined(RUDIMENTS_HAVE_SETUNHANDLEDEXCEPTIONFILTER)
+			// block or unblock the crash signals
+			signalhandlerprivate::_crashblocked[SIGABRT]=
+					sset->getSignalIsInSet(SIGABRT)!=0;
+			signalhandlerprivate::_crashblocked[SIGFPE]=
+					sset->getSignalIsInSet(SIGFPE)!=0;
+			signalhandlerprivate::_crashblocked[SIGILL]=
+					sset->getSignalIsInSet(SIGILL)!=0;
+			signalhandlerprivate::_crashblocked[SIGSEGV]=
+					sset->getSignalIsInSet(SIGSEGV)!=0;
+		#endif
 		bool	result=true;
 		for (listnode< int32_t > *node=
 				sset->pvt->_siglist.getFirst();
@@ -400,13 +415,6 @@ bool signalmanager::ignoreSignals(signalset *sset) {
 							(PHANDLER_ROUTINE)NULL,
 							TRUE)==TRUE);
 					break;
-			#endif
-			#if defined(RUDIMENTS_HAVE_SETUNHANDLEDEXCEPTIONFILTER)
-				case SIGABRT:
-				case SIGFPE:
-				case SIGILL:
-				case SIGSEGV:
-					SetUnhandledExceptionFilter(NULL);
 			#endif
 			}
 		}
@@ -549,11 +557,51 @@ BOOL WINAPI signalhandlerprivate::_ctrlHandler(DWORD ctrltype) {
 	}
 	return TRUE;
 }
+#endif
 
-void	(*signalhandlerprivate::_crashhandler)(int32_t)=NULL;
-LONG WINAPI signalhandlerprivate::_sigsegvFilter(
+#if defined(RUDIMENTS_HAVE_SETUNHANDLEDEXCEPTIONFILTER)
+void	(*signalhandlerprivate::_crashhandler[NSIG])(int32_t)={NULL};
+bool	signalhandlerprivate::_crashblocked[NSIG]={false};
+
+int32_t signalhandlerprivate::_crashSignal(DWORD code) {
+	switch (code) {
+		case EXCEPTION_ACCESS_VIOLATION:
+		case EXCEPTION_IN_PAGE_ERROR:
+		case EXCEPTION_ARRAY_BOUNDS_EXCEEDED:
+		case EXCEPTION_DATATYPE_MISALIGNMENT:
+		case EXCEPTION_STACK_OVERFLOW:
+			return SIGSEGV;
+		case EXCEPTION_ILLEGAL_INSTRUCTION:
+		case EXCEPTION_PRIV_INSTRUCTION:
+			return SIGILL;
+		case EXCEPTION_FLT_DENORMAL_OPERAND:
+		case EXCEPTION_FLT_DIVIDE_BY_ZERO:
+		case EXCEPTION_FLT_INEXACT_RESULT:
+		case EXCEPTION_FLT_INVALID_OPERATION:
+		case EXCEPTION_FLT_OVERFLOW:
+		case EXCEPTION_FLT_STACK_CHECK:
+		case EXCEPTION_FLT_UNDERFLOW:
+		case EXCEPTION_INT_DIVIDE_BY_ZERO:
+		case EXCEPTION_INT_OVERFLOW:
+			return SIGFPE;
+		case 0xE06D7363:
+			// uncaught c++ throw
+			return SIGABRT;
+	}
+	return 0;
+}
+
+LONG WINAPI signalhandlerprivate::_crashFilter(
 					struct _EXCEPTION_POINTERS *ei) {
-	void	(*handler)(int32_t)=_crashhandler;
+
+	// abort() and raise() go through the CRT, which ends the process
+	// with exit code 3, so a SIGABRT handler is only reached by an
+	// uncaught C++ throw.
+	int32_t	sig=_crashSignal(ei->ExceptionRecord->ExceptionCode);
+	if (!sig || _crashblocked[sig]) {
+		return EXCEPTION_CONTINUE_SEARCH;
+	}
+	void	(*handler)(int32_t)=_crashhandler[sig];
 
 	// With no handler, pass the exception on, so that Windows ends the
 	// process with the exception code.  A crash signal cannot be
@@ -564,7 +612,7 @@ LONG WINAPI signalhandlerprivate::_sigsegvFilter(
 		return EXCEPTION_CONTINUE_SEARCH;
 	}
 
-	handler(SIGSEGV);
+	handler(sig);
 	return EXCEPTION_CONTINUE_EXECUTION;
 }
 #endif
@@ -607,14 +655,15 @@ bool signalhandler::handleSignal(int32_t signum, signalhandler *oldhandler) {
 			case SIGILL:
 			case SIGSEGV:
 				// copy handler, return previous
-				prev=signalhandlerprivate::_crashhandler;
-				signalhandlerprivate::_crashhandler=
+				prev=signalhandlerprivate::
+						_crashhandler[signum];
+				signalhandlerprivate::_crashhandler[signum]=
 						pvt->_handler;
 				if (oldhandler) {
 					oldhandler->pvt->_handler=prev;
 				}
 				SetUnhandledExceptionFilter(
-					signalhandlerprivate::_sigsegvFilter);
+					signalhandlerprivate::_crashFilter);
 				return true;
 			#endif
 		}

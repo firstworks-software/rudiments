@@ -12,6 +12,9 @@
 #include <rudiments/snooze.h>
 #include <rudiments/stdio.h>
 #include "test.cpp"
+#ifdef _WIN32
+	#include <intrin.h>
+#endif
 
 // the child creates this file once its handler is set
 #define READYFILE	"signalhandlerready"
@@ -22,7 +25,9 @@
 #ifdef _WIN32
 	// exit codes of a process that Ctrl-Break or a crash ends
 	#define CTRLCEXIT	((int32_t)0xC000013A)
-	#define CRASHEXIT	((int32_t)0xC0000005)
+	#define SEGVEXIT	((int32_t)0xC0000005)
+	#define FPEEXIT		((int32_t)0xC0000094)
+	#define ILLEXIT		((int32_t)0xC000001D)
 #endif
 
 volatile bool	gotsigint=false;
@@ -30,10 +35,10 @@ void handleSigint(int32_t sig) {
 	gotsigint=true;
 }
 
-void handleCrash(int32_t sig) {
+void handleCrashSignal(int32_t sig) {
 	// A crash handler that returns runs again and again on Windows,
-	// so end the process here.
-	process::exitImmediately(5);
+	// so end the process here, with the signal it got as the exit code.
+	process::exitImmediately(sig);
 }
 
 pid_t	childpid=-1;
@@ -107,7 +112,13 @@ bool runChild(const char *cmd, const char *mode,
 			return (status==CTRLCEXIT);
 		}
 		if (killedby==SIGSEGV) {
-			return (status==CRASHEXIT);
+			return (status==SEGVEXIT);
+		}
+		if (killedby==SIGFPE) {
+			return (status==FPEEXIT);
+		}
+		if (killedby==SIGILL) {
+			return (status==ILLEXIT);
 		}
 		return (status==exitstatus);
 	#else
@@ -142,6 +153,68 @@ void setDeletedHandler(void (*handler)(int32_t), int32_t sig) {
 		byte_t	*junk=new byte_t[i*8];
 		bytestring::set(junk,0xa5,i*8);
 	}
+}
+
+void setHandler(void (*handler)(int32_t), int32_t sig) {
+	signalhandler	hndlr;
+	hndlr.setHandler(handler);
+	hndlr.handleSignal(sig);
+}
+
+void setAllHandlers(void (*handler)(int32_t)) {
+	setHandler(handler,SIGSEGV);
+	setHandler(handler,SIGFPE);
+	setHandler(handler,SIGILL);
+	setHandler(handler,SIGABRT);
+}
+
+void ignoreOnly(int32_t sig) {
+	signalset	ignoreset;
+	ignoreset.addSignal(sig);
+	signalmanager::ignoreSignals(&ignoreset);
+}
+
+// the signal that a mode name ends with
+int32_t modeSignal(const char *mode) {
+	const char	*name=charstring::findLast(mode,'-')+1;
+	if (!charstring::compare(name,"segv")) {
+		return SIGSEGV;
+	}
+	if (!charstring::compare(name,"fpe")) {
+		return SIGFPE;
+	}
+	if (!charstring::compare(name,"ill")) {
+		return SIGILL;
+	}
+	return SIGABRT;
+}
+
+// Windows ends the process with the exception, so use a real fault
+void fault(int32_t sig) {
+	#ifdef _WIN32
+		volatile int32_t	*badptr=NULL;
+		volatile int32_t	zero=0;
+		volatile int32_t	result;
+		switch (sig) {
+			case SIGSEGV:
+				*badptr=1;
+				break;
+			case SIGFPE:
+				result=1/zero;
+				// use the result
+				if (result==2) {
+					process::exitImmediately(NOSIGNAL);
+				}
+				break;
+			case SIGILL:
+				__ud2();
+				break;
+			case SIGABRT:
+				throw 1;
+		}
+	#else
+		process::raiseSignal(sig);
+	#endif
 }
 
 int main(int argc, const char **argv) {
@@ -194,13 +267,49 @@ int main(int argc, const char **argv) {
 		stdoutput.printf("crash...\n");
 		test("handler",
 			runChild(cmd.getString(),"crash-handler",
-						false,0,5));
+						false,0,SIGSEGV));
 		test("deleted handler",
 			runChild(cmd.getString(),"crash-deleted",
-						false,0,5));
+						false,0,SIGSEGV));
 		test("handler with SIGINT ignored",
 			runChild(cmd.getString(),"crash-ignoresignals",
-						false,0,5));
+						false,0,SIGSEGV));
+		test("handlers for all, SIGSEGV",
+			runChild(cmd.getString(),"crash-all-segv",
+						false,0,SIGSEGV));
+		test("handlers for all, SIGFPE",
+			runChild(cmd.getString(),"crash-all-fpe",
+						false,0,SIGFPE));
+		test("handlers for all, SIGILL",
+			runChild(cmd.getString(),"crash-all-ill",
+						false,0,SIGILL));
+		test("handlers for all, SIGABRT",
+			runChild(cmd.getString(),"crash-all-abrt",
+						false,0,SIGABRT));
+		test("handler for SIGSEGV, others SIG_DFL",
+			runChild(cmd.getString(),"crash-others-default-segv",
+						false,0,SIGSEGV));
+		test("handler for SIGFPE, others SIG_DFL",
+			runChild(cmd.getString(),"crash-others-default-fpe",
+						false,0,SIGFPE));
+		test("handler for SIGILL, others SIG_DFL",
+			runChild(cmd.getString(),"crash-others-default-ill",
+						false,0,SIGILL));
+		test("handler for SIGABRT, others SIG_DFL",
+			runChild(cmd.getString(),"crash-others-default-abrt",
+						false,0,SIGABRT));
+		test("SIG_DFL for SIGFPE, handler for SIGSEGV",
+			runChild(cmd.getString(),"crash-fpe-default",
+						false,SIGFPE,0));
+		test("SIG_IGN for SIGFPE, handler for SIGSEGV",
+			runChild(cmd.getString(),"crash-fpe-ignore",
+						false,0,SIGSEGV));
+		test("SIGFPE ignored, SIGSEGV handler",
+			runChild(cmd.getString(),"crash-ignoresignals-other",
+						false,0,SIGSEGV));
+		test("SIGSEGV ignored then SIGINT ignored",
+			runChild(cmd.getString(),"crash-ignoresignals-replaced",
+						false,0,SIGSEGV));
 		#ifdef _WIN32
 		test("SIG_DFL handler",
 			runChild(cmd.getString(),"crash-default",
@@ -208,6 +317,9 @@ int main(int argc, const char **argv) {
 		test("SIG_IGN handler",
 			runChild(cmd.getString(),"crash-ignore",
 						false,SIGSEGV,0));
+		test("SIGFPE ignored, SIGFPE fault",
+			runChild(cmd.getString(),"crash-ignoresignals-same",
+						false,SIGFPE,0));
 		#endif
 
 		stdoutput.printf("\n");
@@ -261,44 +373,91 @@ int main(int argc, const char **argv) {
 
 	} else if (!charstring::compare(mode,"crash-handler")) {
 
-		// the handler should end this process with exit code 5
-		signalhandler	crashhandler;
-		crashhandler.setHandler(handleCrash);
-		crashhandler.handleSignal(SIGSEGV);
-		process::raiseSignal(SIGSEGV);
+		// the handler should end this process with exit code SIGSEGV
+		setHandler(handleCrashSignal,SIGSEGV);
+		fault(SIGSEGV);
 
 	} else if (!charstring::compare(mode,"crash-deleted")) {
 
-		// the deleted handler should end this process with exit code 5
-		setDeletedHandler(handleCrash,SIGSEGV);
-		process::raiseSignal(SIGSEGV);
+		// the deleted handler should end this process with exit code
+		// SIGSEGV
+		setDeletedHandler(handleCrashSignal,SIGSEGV);
+		fault(SIGSEGV);
 
 	} else if (!charstring::compare(mode,"crash-ignoresignals")) {
 
-		// the handler should end this process with exit code 5
-		signalhandler	crashhandler;
-		crashhandler.setHandler(handleCrash);
-		crashhandler.handleSignal(SIGSEGV);
-		signalset	ignoreset;
-		ignoreset.addSignal(SIGINT);
-		signalmanager::ignoreSignals(&ignoreset);
-		process::raiseSignal(SIGSEGV);
+		// the handler should end this process with exit code SIGSEGV
+		setHandler(handleCrashSignal,SIGSEGV);
+		ignoreOnly(SIGINT);
+		fault(SIGSEGV);
 
 	} else if (!charstring::compare(mode,"crash-default")) {
 
 		// the crash should end this process
-		signalhandler	defaulthandler;
-		defaulthandler.setHandler((void(*)(int32_t))SIG_DFL);
-		defaulthandler.handleSignal(SIGSEGV);
-		process::raiseSignal(SIGSEGV);
+		setHandler((void(*)(int32_t))SIG_DFL,SIGSEGV);
+		fault(SIGSEGV);
 
 	} else if (!charstring::compare(mode,"crash-ignore")) {
 
 		// the crash should end this process
-		signalhandler	ignorehandler;
-		ignorehandler.setHandler((void(*)(int32_t))SIG_IGN);
-		ignorehandler.handleSignal(SIGSEGV);
-		process::raiseSignal(SIGSEGV);
+		setHandler((void(*)(int32_t))SIG_IGN,SIGSEGV);
+		fault(SIGSEGV);
+
+	} else if (!charstring::compare(mode,"crash-all-",10)) {
+
+		// the signal's own handler should end this process with the
+		// signal as the exit code
+		setAllHandlers(handleCrashSignal);
+		fault(modeSignal(mode));
+
+	} else if (!charstring::compare(mode,"crash-others-default-",21)) {
+
+		// the signal's own handler should end this process with the
+		// signal as the exit code
+		int32_t	sig=modeSignal(mode);
+		setAllHandlers((void(*)(int32_t))SIG_DFL);
+		setHandler(handleCrashSignal,sig);
+		fault(sig);
+
+	} else if (!charstring::compare(mode,"crash-fpe-default")) {
+
+		// the SIGFPE should end this process
+		setHandler(handleCrashSignal,SIGSEGV);
+		setHandler((void(*)(int32_t))SIG_DFL,SIGFPE);
+		fault(SIGFPE);
+
+	} else if (!charstring::compare(mode,"crash-fpe-ignore")) {
+
+		// the SIGSEGV handler should end this process with exit code
+		// SIGSEGV
+		setHandler(handleCrashSignal,SIGSEGV);
+		setHandler((void(*)(int32_t))SIG_IGN,SIGFPE);
+		fault(SIGSEGV);
+
+	} else if (!charstring::compare(mode,"crash-ignoresignals-other")) {
+
+		// the SIGSEGV handler should end this process with exit code
+		// SIGSEGV
+		setAllHandlers(handleCrashSignal);
+		ignoreOnly(SIGFPE);
+		fault(SIGSEGV);
+
+	} else if (!charstring::compare(mode,"crash-ignoresignals-same")) {
+
+		// the SIGFPE should end this process
+		setAllHandlers(handleCrashSignal);
+		ignoreOnly(SIGFPE);
+		fault(SIGFPE);
+
+	} else if (!charstring::compare(mode,
+					"crash-ignoresignals-replaced")) {
+
+		// the second call unblocks SIGSEGV, so its handler should end
+		// this process with exit code SIGSEGV
+		setAllHandlers(handleCrashSignal);
+		ignoreOnly(SIGSEGV);
+		ignoreOnly(SIGINT);
+		fault(SIGSEGV);
 	}
 
 	return NOSIGNAL;
