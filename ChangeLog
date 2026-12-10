@@ -34,7 +34,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   through the EVP interface, the same way arc4 does for RC4,
   and falls back to a bundled implementation otherwise;
   tripledes uses OpenSSL's 3DES-EDE support when it's
-  available, and the same bundled implementation otherwise
+  available, and the same bundled implementation, which does
+  CBC and ECB, otherwise
 - added domnode::setValue(value,length) and
   domnode::setAttributeValue(name,value,length) overloads, and
   domnode::getValueLength()/getAttributeValueLength(), so a

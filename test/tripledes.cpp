@@ -72,8 +72,8 @@ int main(int argc, const char **argv) {
 	nist.setBlockCipherMode(BLOCK_CIPHER_MODE_ECB);
 	nist.setUsePadding(false);
 
-	// ecb is only available where the platform provides it - the
-	// built-in fallback implementation only does cbc
+	// the built-in fallback implementation does ecb, but an openssl
+	// build may lack it
 	if (nist.isSupported()) {
 
 		test("nist tecb: append",nist.append(nistplaintext,24));
@@ -83,6 +83,46 @@ int main(int argc, const char **argv) {
 			nist.getEncryptedDataSize()==24);
 		test("nist tecb: matches known answer",
 			!bytestring::compare(nistenc,nistciphertext,24));
+
+		tripledes	nistdec;
+		nistdec.setKey(nistkey,24);
+		nistdec.setBlockCipherMode(BLOCK_CIPHER_MODE_ECB);
+		nistdec.setUsePadding(false);
+		test("nist tecb: decrypt append",
+			nistdec.append(nistciphertext,24));
+		const byte_t	*nistdecout=nistdec.getDecryptedData();
+		test("nist tecb: decrypted data",nistdecout!=NULL);
+		test("nist tecb: decrypted size",
+			nistdec.getDecryptedDataSize()==24);
+		test("nist tecb: decrypt matches known answer",
+			!bytestring::compare(nistdecout,nistplaintext,24));
+
+		// padding on: a 20-byte plaintext gets a partial pad block
+		// and a 16-byte plaintext gets a full pad block, and both
+		// round trip
+		const char	*ecbplaintext="the quick brown fox!";
+		for (uint8_t ecbsize=16; ecbsize<=20; ecbsize+=4) {
+
+			tripledes	ecbenc;
+			ecbenc.setKey(nistkey,24);
+			ecbenc.setBlockCipherMode(BLOCK_CIPHER_MODE_ECB);
+			ecbenc.append((const byte_t *)ecbplaintext,ecbsize);
+			const byte_t	*ecbct=ecbenc.getEncryptedData();
+			uint64_t	ecbctsize=ecbenc.getEncryptedDataSize();
+			test("ecb padding on: encrypted size",
+				ecbct!=NULL && ecbctsize==24);
+
+			tripledes	ecbdec;
+			ecbdec.setKey(nistkey,24);
+			ecbdec.setBlockCipherMode(BLOCK_CIPHER_MODE_ECB);
+			ecbdec.append(ecbct,ecbctsize);
+			const byte_t	*ecbpt=ecbdec.getDecryptedData();
+			test("ecb padding on: round trip matches",
+				ecbpt!=NULL &&
+				ecbdec.getDecryptedDataSize()==ecbsize &&
+				!bytestring::compare(ecbpt,
+							ecbplaintext,ecbsize));
+		}
 
 	} else {
 

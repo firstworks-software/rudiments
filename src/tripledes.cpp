@@ -141,8 +141,9 @@ const byte_t *tripledes::getData(bool encrypt) {
 		}
 	#else
 		// OpenSSL supports a bunch of block cipher modes,
-		// but our non-OpenSSL implementation only supports CBC.
-		if (getBlockCipherMode()!=BLOCK_CIPHER_MODE_CBC) {
+		// but our non-OpenSSL implementation only supports CBC and ECB.
+		bool	ecb=(getBlockCipherMode()==BLOCK_CIPHER_MODE_ECB);
+		if (!ecb && getBlockCipherMode()!=BLOCK_CIPHER_MODE_CBC) {
 			encryption::setError(ENCRYPTION_ERROR_UNSUPPORTED);
 			return NULL;
 		}
@@ -167,7 +168,11 @@ const byte_t *tripledes::getData(bool encrypt) {
 
 	#if !defined(RUDIMENTS_HAS_SSL)
 	// reset the cbc buffer
-	bytestring::copy(pvt->_cbc,getIv(),getIvSize());
+	if (ecb) {
+		bytestring::zero(pvt->_cbc,DES_BLOCK_SIZE);
+	} else {
+		bytestring::copy(pvt->_cbc,getIv(),getIvSize());
+	}
 	#endif
 
 	// clear the output buffer
@@ -227,14 +232,18 @@ const byte_t *tripledes::getData(bool encrypt) {
 		#else
 			if (getEncrypted()) {
 
-				// OpenSSL implements CBC and CMS-padding
-				// internally, but we have to implement it
-				// ourselves here.
+				// OpenSSL implements the block cipher modes
+				// and CMS-padding internally, but we have to
+				// implement them ourselves here.
 
 				// CBC (Cipher block chaining)
 				//
 				// The CBC buffer (pvt->_cbc) is seeded with the
 				// initialization vector.
+				//
+				// ECB (Electronic codebook) is CBC with the
+				// CBC buffer held at zero, so the XOR below
+				// leaves the input as it is.
 				//
 				// XOR whatever's in the CBC buffer with the
 				// input to create CBC'ed data.  We'll encrypt
@@ -279,9 +288,16 @@ const byte_t *tripledes::getData(bool encrypt) {
 				des3_encrypt(pvt->_cbc,&pvt->_context,
 								pvt->_out);
 
-				// re-seed the CBC buffer from the out buffer
-				bytestring::copy(pvt->_cbc,
-						pvt->_out,DES_BLOCK_SIZE);
+				// re-seed the CBC buffer from the out buffer,
+				// or re-zero it for ECB
+				if (ecb) {
+					bytestring::zero(pvt->_cbc,
+							DES_BLOCK_SIZE);
+				} else {
+					bytestring::copy(pvt->_cbc,
+							pvt->_out,
+							DES_BLOCK_SIZE);
+				}
 
 			} else {
 				// decrypt the in buffer
@@ -293,7 +309,11 @@ const byte_t *tripledes::getData(bool encrypt) {
 				}
 
 				// re-seed the CBC buffer from the in buffer
-				bytestring::copy(pvt->_cbc,in,DES_BLOCK_SIZE);
+				// (ECB leaves it at zero)
+				if (!ecb) {
+					bytestring::copy(pvt->_cbc,
+							in,DES_BLOCK_SIZE);
+				}
 			}
 
 			// outlen will always be DES_BLOCK_SIZE for the
@@ -449,7 +469,8 @@ bool tripledes::isSupported() {
 		#endif
 		return supported;
 	#else
-		// our own implementation only supports CBC
-		return getBlockCipherMode()==BLOCK_CIPHER_MODE_CBC;
+		// our own implementation only supports CBC and ECB
+		return getBlockCipherMode()==BLOCK_CIPHER_MODE_CBC ||
+			getBlockCipherMode()==BLOCK_CIPHER_MODE_ECB;
 	#endif
 }
