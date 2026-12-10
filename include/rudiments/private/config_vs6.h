@@ -458,9 +458,6 @@
 /* Some systems have CreateFile */
 #define RUDIMENTS_HAVE_CREATEFILE 1
 
-/* Some systems have CreateNamedPipe */
-#define RUDIMENTS_HAVE_CREATENAMEDPIPE 1
-
 /* Some systems have CreateSemaphore */
 #define RUDIMENTS_HAVE_CREATESEMAPHORE 1
 

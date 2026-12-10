@@ -501,9 +501,6 @@
 /* Some systems have CreateFile */
 #undef RUDIMENTS_HAVE_CREATEFILE
 
-/* Some systems have CreateNamedPipe */
-#undef RUDIMENTS_HAVE_CREATENAMEDPIPE
-
 /* Some systems have CreateSemaphore */
 #undef RUDIMENTS_HAVE_CREATESEMAPHORE
 

@@ -4373,12 +4373,6 @@ AC_TRY_COMPILE([#ifdef RUDIMENTS_HAVE_IO_H
 #endif],
 _pipe(0,0,0);,AC_DEFINE(RUDIMENTS_HAVE__PIPE,1,Some systems have _pipe) AC_MSG_RESULT(yes), AC_MSG_RESULT(no))
 
-AC_MSG_CHECKING(for CreateNamedPipe)
-AC_TRY_COMPILE([#ifdef RUDIMENTS_HAVE_WINDOWS_H
-	#include <windows.h>
-#endif],
-	CreateNamedPipe("",0,0,0,0,0,0,NULL);,AC_DEFINE(RUDIMENTS_HAVE_CREATENAMEDPIPE,1,Some systems have CreateNamedPipe) AC_MSG_RESULT(yes), AC_MSG_RESULT(no))
-
 AC_MSG_CHECKING(for pathconf)
 AC_TRY_COMPILE([#ifdef RUDIMENTS_HAVE_UNISTD_H
 	#include <unistd.h>
