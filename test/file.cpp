@@ -4852,6 +4852,181 @@ static void lockCheckOtherProcessTests() {
 #endif
 
 #if defined(_WIN32) && defined(F_WRLCK)
+static stringbuffer	ownlocktitle;
+
+static const char *ownLockTitle(const char *name, const char *a,
+					const char *b, const char *c) {
+	ownlocktitle.clear();
+	ownlocktitle.append(name)->append(", ")->append(a);
+	ownlocktitle.append(b)->append(c);
+	return ownlocktitle.getString();
+}
+
+// the number of waiting lock forms that ownLockForm runs
+static const uint16_t	ownlockforms=11;
+
+// the name of a lock form, and the range that it locks when the file is
+// 40 bytes long and the position is 10
+static void ownLockFormRange(uint16_t form, const char **name,
+					off64_t *start, off64_t *len) {
+	switch (form) {
+		case 0:
+			*name="lockRegion";
+			*start=10;
+			*len=10;
+			break;
+		case 1:
+			*name="lockFile";
+			*start=0;
+			*len=0;
+			break;
+		case 2:
+			*name="lockFromCurrent len";
+			*start=10;
+			*len=10;
+			break;
+		case 3:
+			*name="lockFromCurrent start len";
+			*start=15;
+			*len=10;
+			break;
+		case 4:
+			*name="lockFromEnd len";
+			*start=40;
+			*len=10;
+			break;
+		case 5:
+			*name="lockFromEnd start len";
+			*start=30;
+			*len=10;
+			break;
+		case 6:
+			*name="lockRemainder";
+			*start=10;
+			*len=0;
+			break;
+		case 7:
+			*name="lockRemainderFromCurrent";
+			*start=10;
+			*len=0;
+			break;
+		case 8:
+			*name="lockRemainderFromCurrent start";
+			*start=15;
+			*len=0;
+			break;
+		case 9:
+			*name="lockRemainderFromEnd";
+			*start=40;
+			*len=0;
+			break;
+		default:
+			*name="lockRemainderFromEnd start";
+			*start=30;
+			*len=0;
+			break;
+	}
+}
+
+// run the try or waiting lock form, over the range that
+// ownLockFormRange gives
+static bool ownLockForm(file *fl, uint16_t form, int16_t type, bool wait) {
+	switch (form) {
+		case 0:
+			return (wait)?fl->lockRegion(type,10,10):
+					fl->tryLockRegion(type,10,10);
+		case 1:
+			return (wait)?fl->lockFile(type):
+					fl->tryLockFile(type);
+		case 2:
+			return (wait)?fl->lockFromCurrent(type,10):
+					fl->tryLockFromCurrent(type,10);
+		case 3:
+			return (wait)?fl->lockFromCurrent(type,5,10):
+					fl->tryLockFromCurrent(type,5,10);
+		case 4:
+			return (wait)?fl->lockFromEnd(type,10):
+					fl->tryLockFromEnd(type,10);
+		case 5:
+			return (wait)?fl->lockFromEnd(type,-10,10):
+					fl->tryLockFromEnd(type,-10,10);
+		case 6:
+			return (wait)?fl->lockRemainder(type,10):
+					fl->tryLockRemainder(type,10);
+		case 7:
+			return (wait)?fl->lockRemainderFromCurrent(type):
+					fl->tryLockRemainderFromCurrent(type);
+		case 8:
+			return (wait)?fl->lockRemainderFromCurrent(type,5):
+					fl->tryLockRemainderFromCurrent(type,5);
+		case 9:
+			return (wait)?fl->lockRemainderFromEnd(type):
+					fl->tryLockRemainderFromEnd(type);
+		default:
+			return (wait)?fl->lockRemainderFromEnd(type,-10):
+					fl->tryLockRemainderFromEnd(type,-10);
+	}
+}
+
+// A waiting lock form over an own lock of the same range, for a read lock
+// then a write lock, a write lock then a write lock, and a write lock then
+// a read lock.  The other object shows that the own lock was replaced.
+static void ownLockWaitingForm(file *fl, file *ofl, uint16_t form) {
+
+	const char	*name;
+	off64_t		start;
+	off64_t		len;
+	ownLockFormRange(form,&name,&start,&len);
+
+	static const int16_t	owntypes[]={F_RDLCK,F_WRLCK,F_WRLCK};
+	static const int16_t	waittypes[]={F_WRLCK,F_WRLCK,F_RDLCK};
+	static const char	*ownnames[]={"read","write","write"};
+	static const char	*waitnames[]={"write","write","read"};
+
+	for (uint16_t i=0; i<3; i++) {
+
+		// take the own lock, then try the form
+		test(ownLockTitle(name,"own ",ownnames[i]," lock"),
+				fl->tryLockRegion(owntypes[i],start,len));
+		bool	tried=ownLockForm(fl,form,waittypes[i],false);
+		test(ownLockTitle(name,"try ",waitnames[i],
+				" lock over own lock"),tried);
+
+		// A waiting lock over an own lock would hang if it waited on
+		// that lock, so it runs only if the try form worked.
+		if (tried) {
+			test(ownLockTitle(name,"own ",ownnames[i],
+					" lock again"),
+				fl->tryLockRegion(owntypes[i],start,len));
+			test(ownLockTitle(name,"waiting ",waitnames[i],
+					" lock over own lock"),
+				ownLockForm(fl,form,waittypes[i],true));
+			bool	other=ofl->tryLockRegion(F_RDLCK,start,len);
+			if (waittypes[i]==F_WRLCK) {
+				test(ownLockTitle(name,"other read lock ",
+						"fails after ",waitnames[i]),
+						!other);
+			} else {
+				test(ownLockTitle(name,"other read lock ",
+						"after ",waitnames[i]),other);
+			}
+			if (other) {
+				test(ownLockTitle(name,"other unlock","",""),
+					ofl->unlockRegion(start,len));
+			}
+		}
+
+		// unlock
+		test(ownLockTitle(name,"unlock","",""),
+				fl->unlockRegion(start,len));
+		test(ownLockTitle(name,"other write lock ","after ",
+						"unlock"),
+				ofl->tryLockRegion(F_WRLCK,start,len));
+		test(ownLockTitle(name,"other unlock","",""),
+				ofl->unlockRegion(start,len));
+	}
+}
+
 // locks over the file object's own locks, and lock checks, on Windows, for
 // #11255 windows - file::checkLock always returns false, with no error code
 // and the conflict values unset, and #11314 windows - file::lockRegion and
@@ -4931,6 +5106,100 @@ static void ownLockTests() {
 		test("other read lock",ofl.tryLockRegion(F_RDLCK,0,10));
 		test("other unlock",ofl.unlockRegion(0,10));
 	}
+	test("unlock",fl.unlockRegion(0,10));
+
+	// a waiting write lock over the same range of an own write lock
+	test("write lock",fl.tryLockRegion(F_WRLCK,0,10));
+	tried=fl.tryLockRegion(F_WRLCK,0,10);
+	test("try write lock over own write lock",tried);
+	if (tried) {
+		test("waiting write lock over own write lock",
+					fl.lockRegion(F_WRLCK,0,10));
+		test("other read lock fails",!ofl.tryLockRegion(F_RDLCK,0,10));
+	}
+	test("unlock",fl.unlockRegion(0,10));
+	test("other write lock after unlock",ofl.tryLockRegion(F_WRLCK,0,10));
+	test("other unlock",ofl.unlockRegion(0,10));
+
+	// every waiting lock form over an own lock of the same range
+	test("seek",fl.setPositionRelativeToBeginning(10)==10);
+	for (uint16_t i=0; i<ownlockforms; i++) {
+		ownLockWaitingForm(&fl,&ofl,i);
+	}
+
+	// a waiting write lock over one end of an own write lock
+	test("write lock 0-30",fl.tryLockRegion(F_WRLCK,0,30));
+	tried=fl.tryLockRegion(F_WRLCK,20,20);
+	test("try write lock 20-40 over own write lock",tried);
+	if (tried) {
+		test("write lock 0-30",fl.tryLockRegion(F_WRLCK,0,30));
+		test("unlock 30-40",fl.unlockRegion(30,10));
+		test("waiting write lock 20-40 over own write lock",
+					fl.lockRegion(F_WRLCK,20,20));
+		test("other read lock 0-20 fails",
+					!ofl.tryLockRegion(F_RDLCK,0,20));
+		test("other read lock 20-40 fails",
+					!ofl.tryLockRegion(F_RDLCK,20,20));
+	}
+	test("unlock 0-40",fl.unlockRegion(0,40));
+	test("other write lock 0-40",ofl.tryLockRegion(F_WRLCK,0,40));
+	test("other unlock 0-40",ofl.unlockRegion(0,40));
+
+	// a waiting write lock over the other end of an own read lock
+	test("read lock 10-30",fl.tryLockRegion(F_RDLCK,10,20));
+	tried=fl.tryLockRegion(F_WRLCK,0,20);
+	test("try write lock 0-20 over own read lock",tried);
+	if (tried) {
+		test("read lock 10-30",fl.tryLockRegion(F_RDLCK,10,20));
+		test("unlock 0-10",fl.unlockRegion(0,10));
+		test("waiting write lock 0-20 over own read lock",
+					fl.lockRegion(F_WRLCK,0,20));
+		test("other read lock 0-20 fails",
+					!ofl.tryLockRegion(F_RDLCK,0,20));
+		test("other read lock 20-30",ofl.tryLockRegion(F_RDLCK,20,10));
+		test("other unlock 20-30",ofl.unlockRegion(20,10));
+		test("other write lock 20-30 fails",
+					!ofl.tryLockRegion(F_WRLCK,20,10));
+	}
+	test("unlock 0-30",fl.unlockRegion(0,30));
+	test("other write lock 0-30",ofl.tryLockRegion(F_WRLCK,0,30));
+	test("other unlock 0-30",ofl.unlockRegion(0,30));
+
+	// a waiting lock of no length over a finite own lock
+	test("read lock 10-20",fl.tryLockRegion(F_RDLCK,10,10));
+	tried=fl.tryLockFile(F_WRLCK);
+	test("try write lock of file over own read lock",tried);
+	if (tried) {
+		test("read lock 10-20",fl.tryLockRegion(F_RDLCK,10,10));
+		test("unlock 0-10",fl.unlockRegion(0,10));
+		test("unlock 20 to end",fl.unlockRemainder(20));
+		test("waiting write lock of file over own read lock",
+					fl.lockFile(F_WRLCK));
+		test("other read lock 0-5 fails",
+					!ofl.tryLockRegion(F_RDLCK,0,5));
+		test("other read lock 100-105 fails",
+					!ofl.tryLockRegion(F_RDLCK,100,5));
+	}
+	test("unlock file",fl.unlockFile());
+	test("other write lock of file",ofl.tryLockFile(F_WRLCK));
+	test("other unlock file",ofl.unlockFile());
+	test("write lock 10-20",fl.tryLockRegion(F_WRLCK,10,10));
+	tried=fl.tryLockFile(F_WRLCK);
+	test("try write lock of file over own write lock",tried);
+	if (tried) {
+		test("write lock 10-20",fl.tryLockRegion(F_WRLCK,10,10));
+		test("unlock 0-10",fl.unlockRegion(0,10));
+		test("unlock 20 to end",fl.unlockRemainder(20));
+		test("waiting write lock of file over own write lock",
+					fl.lockFile(F_WRLCK));
+		test("other read lock 0-5 fails",
+					!ofl.tryLockRegion(F_RDLCK,0,5));
+		test("other read lock 100-105 fails",
+					!ofl.tryLockRegion(F_RDLCK,100,5));
+	}
+	test("unlock file",fl.unlockFile());
+	test("other write lock of file",ofl.tryLockFile(F_WRLCK));
+	test("other unlock file",ofl.unlockFile());
 
 	// a check over the object's own lock returns true and keeps the lock
 	test("write lock",fl.tryLockRegion(F_WRLCK,0,10));
