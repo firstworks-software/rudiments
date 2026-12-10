@@ -72,12 +72,16 @@ class apachehttpserverapiprivate {
 apachehttpserverapi::apachehttpserverapi(void *apistruct) : httpserverapi() {
 	pvt=new apachehttpserverapiprivate;
 	pvt->_apistruct=apistruct;
+	pvt->_envdirty=false;
+	pvt->_envcount=0;
+	pvt->_envvars=NULL;
+	pvt->_envvals=NULL;
+	pvt->_buffertail=NULL;
+	pvt->_bufferptr=NULL;
 	#ifdef APACHE_2
 		pvt->_brigade=NULL;
 		pvt->_bucket=NULL;
 		pvt->_buffer=NULL;
-		pvt->_buffertail=NULL;
-		pvt->_bufferptr=NULL;
 	#endif
 }
 

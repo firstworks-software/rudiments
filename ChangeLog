@@ -460,6 +460,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - fixed templateengine parse() overread at a missing end marker
 - fixed httpresponse::write(file *) returning 0 instead of the bytes
   written when the file size is a multiple of 1024
+- fixed uninitialized members in the apachehttpserverapi constructor
 
 ### Security
 - fixed buffer overflow when unix socket file name is too long
