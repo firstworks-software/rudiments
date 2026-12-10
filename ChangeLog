@@ -466,6 +466,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - fixed uninitialized members in the apachehttpserverapi constructor
 - fixed file::getBlockCount() to use st_blocks on older unix systems that
   have the field but no blkcnt_t type
+- fixed process::spawn() on Windows for a bare command whose short name
+  is longer than the name
 
 ### Security
 - fixed buffer overflow when unix socket file name is too long

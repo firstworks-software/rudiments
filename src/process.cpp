@@ -608,7 +608,24 @@ char *process::fullyQualifiedCommand(const char *command) {
 		// (this will work on older versions of windows)
 		size_t	shortcommandsize=charstring::getLength(fqcommand)+1;
 		char	*shortcommand=new char[shortcommandsize];
-		GetShortPathName(fqcommand,shortcommand,shortcommandsize);
+		DWORD	ret=GetShortPathName(fqcommand,
+						shortcommand,shortcommandsize);
+
+		// the short name can be longer than the long name, in which
+		// case ret is the size needed, including the null
+		if (ret>=shortcommandsize) {
+			delete[] shortcommand;
+			shortcommandsize=ret+1;
+			shortcommand=new char[shortcommandsize];
+			ret=GetShortPathName(fqcommand,
+						shortcommand,shortcommandsize);
+		}
+
+		// if it still failed, use the long name, which CreateProcess
+		// accepts (shortcommand is at least as long as fqcommand)
+		if (!ret || ret>=shortcommandsize) {
+			charstring::copy(shortcommand,fqcommand);
+		}
 		delete[] fqcommand;
 
 		return shortcommand;

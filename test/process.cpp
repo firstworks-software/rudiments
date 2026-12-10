@@ -128,6 +128,19 @@ int main(int argc, const char **argv) {
 	status=-1;
 	test("wait on unknown pid",!process::wait(0,&status));
 
+	// spawn a bare name with a longer short name
+	status=-1;
+	const char	*barechildargs[]={"p.p","child","6",NULL};
+	bool		copied=CopyFile("process.exe","p.p.exe",FALSE);
+	childpid=-1;
+	if (copied) {
+		childpid=process::spawn("p.p.exe",barechildargs,false);
+	}
+	test("spawn bare name with a longer short name",
+		copied && childpid>1 &&
+		process::wait(childpid,&status) && status==6);
+	file::remove("p.p.exe");
+
 	signalmanager::alarm(0);
 	stdoutput.printf("\n");
 #endif
