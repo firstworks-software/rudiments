@@ -399,6 +399,7 @@ bool signalmanager::ignoreSignals(signalset *sset) {
 						SetConsoleCtrlHandler(
 							(PHANDLER_ROUTINE)NULL,
 							TRUE)==TRUE);
+					break;
 			#endif
 			#if defined(RUDIMENTS_HAVE_SETUNHANDLEDEXCEPTIONFILTER)
 				case SIGABRT:

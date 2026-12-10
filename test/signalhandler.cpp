@@ -198,6 +198,9 @@ int main(int argc, const char **argv) {
 		test("deleted handler",
 			runChild(cmd.getString(),"crash-deleted",
 						false,0,5));
+		test("handler with SIGINT ignored",
+			runChild(cmd.getString(),"crash-ignoresignals",
+						false,0,5));
 		#ifdef _WIN32
 		test("SIG_DFL handler",
 			runChild(cmd.getString(),"crash-default",
@@ -268,6 +271,17 @@ int main(int argc, const char **argv) {
 
 		// the deleted handler should end this process with exit code 5
 		setDeletedHandler(handleCrash,SIGSEGV);
+		process::raiseSignal(SIGSEGV);
+
+	} else if (!charstring::compare(mode,"crash-ignoresignals")) {
+
+		// the handler should end this process with exit code 5
+		signalhandler	crashhandler;
+		crashhandler.setHandler(handleCrash);
+		crashhandler.handleSignal(SIGSEGV);
+		signalset	ignoreset;
+		ignoreset.addSignal(SIGINT);
+		signalmanager::ignoreSignals(&ignoreset);
 		process::raiseSignal(SIGSEGV);
 
 	} else if (!charstring::compare(mode,"crash-default")) {
