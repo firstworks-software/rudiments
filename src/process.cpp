@@ -422,7 +422,8 @@ static char *quoteArg(const char *arg) {
 #endif
 
 #if defined(RUDIMENTS_HAVE_CREATE_PROCESS) && defined(_WIN32)
-// process handles of spawned children, by pid, until wait() closes them
+// process handles of spawned children, by pid; a NULL handle means the pid
+// was spawned here, but its handle has already been released
 static dictionary< pid_t, HANDLE >	_spawnedhandles;
 static threadmutex			_spawnedhandlesmutex;
 #endif
@@ -1217,12 +1218,21 @@ bool process::wait(pid_t pid, int32_t *exitstatus) {
 	#if defined(RUDIMENTS_HAVE_CREATE_PROCESS)
 		// take the handle that spawn() kept, if any
 		_spawnedhandlesmutex.lock();
-		if (_spawnedhandles.getValue(pid,&h)) {
-			_spawnedhandles.remove(pid);
+		bool	spawned=_spawnedhandles.getValue(pid,&h);
+		if (spawned) {
+			_spawnedhandles.setValue(pid,NULL);
 		}
 		_spawnedhandlesmutex.unlock();
+
+		// If an earlier wait released the handle, then the pid may
+		// belong to an unrelated process now.
+		if (spawned && !h) {
+			return false;
+		}
+	#else
+		bool	spawned=false;
 	#endif
-	if (!h) {
+	if (!spawned) {
 		h=OpenProcess(SYNCHRONIZE|PROCESS_QUERY_INFORMATION,FALSE,pid);
 	}
 	if (!h) {

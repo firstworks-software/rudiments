@@ -441,8 +441,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   case on Windows after open by name; it is now always upper case
 - fixed the Windows library to build sha512, aes192, aes256, singledes and tripledes
 - fixed the test Makefile to build pr.cgi into app1/app2
-- fixed process::wait() exit status and handle inheritance, and
-  process::spawn() handle leaks, on Windows
+- fixed process::wait() exit status, handle inheritance and second wait on
+  one pid, and process::spawn() handle leaks, on Windows; wait() keeps the
+  pid in the handle map with a NULL handle (pid spawned here, handle already
+  released), so a second wait returns false with no OpenProcess() call, and a
+  new spawn() that reuses the pid replaces the entry
 - fixed process::wait() to set the exit status on unix
 - fixed environment::getValue() freeing its last return value on Windows
 - fixed environment on Windows to free its getValue() and setValue() strings at dll unload

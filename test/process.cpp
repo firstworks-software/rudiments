@@ -128,6 +128,11 @@ int main(int argc, const char **argv) {
 	status=-1;
 	test("wait on unknown pid",!process::wait(0,&status));
 
+	// a pid that was already waited on
+	childpid=process::spawn(childcmd.getString(),childargs0,false);
+	test("wait twice on one pid",
+		process::wait(childpid) && !process::wait(childpid));
+
 	// spawn a bare name with a longer short name
 	status=-1;
 	const char	*barechildargs[]={"p.p","child","6",NULL};
