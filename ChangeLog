@@ -418,6 +418,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   no block was loaded
 - fixed filedescriptor buffered read() and write() after file::truncate()
 - fixed file::truncate(size) on Visual Studio 5 and 6 builds
+- fixed a slow file::truncate(size) grow on a Windows network drive
 - fixed filedescriptor read buffer data loss at a read buffer size change
 - fixed the dictionary(bool trackinsertionorder) constructor, declared but
   never defined

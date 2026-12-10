@@ -1061,6 +1061,36 @@ bool file::truncate(off64_t size) {
 		#if defined(RUDIMENTS_HAVE_FTRUNCATE) || \
 			defined(RUDIMENTS_HAVE_UNDEFINED_FTRUNCATE)
 			result=::ftruncate(fd(),size);
+		#elif defined(RUDIMENTS_HAVE_SETENDOFFILE)
+			// Move the end of the file to size, keep the position.
+			// This does not write the zeros of a grow, which takes
+			// seconds on a network drive.  lseek() fails with
+			// EBADF on a closed descriptor.
+			off64_t	saved=lseek(0,SEEK_CUR);
+			result=-1;
+			if (saved!=-1 && lseek(size,SEEK_SET)!=-1) {
+				bool	ended=(SetEndOfFile((HANDLE)
+					getHandleFromFileDescriptor(fd()))==
+					TRUE);
+				DWORD	err=GetLastError();
+				if (lseek(saved,SEEK_SET)!=-1) {
+					if (ended) {
+						result=0;
+					} else if (err==ERROR_DISK_FULL ||
+							err==ERROR_HANDLE_DISK_FULL) {
+						error::setErrorNumber(ENOSPC);
+				#ifdef ERROR_FILE_TOO_LARGE
+					} else if (err==ERROR_FILE_TOO_LARGE) {
+						error::setErrorNumber(EFBIG);
+				#endif
+					} else if (err==ERROR_ACCESS_DENIED ||
+							err==ERROR_USER_MAPPED_FILE) {
+						error::setErrorNumber(EACCES);
+					} else {
+						error::setErrorNumber(EINVAL);
+					}
+				}
+			}
 		#elif defined(RUDIMENTS_HAVE__CHSIZE_S)
 			// the C runtime ends the program on a closed descriptor
 			if (fd()==-1) {
@@ -1068,18 +1098,6 @@ bool file::truncate(off64_t size) {
 				return false;
 			}
 			result=_chsize_s(fd(),size);
-		#elif defined(RUDIMENTS_HAVE_SETENDOFFILE)
-			// cut the file at size, keep the position
-			off64_t	saved=lseek(0,SEEK_CUR);
-			result=-1;
-			if (saved!=-1 && lseek(size,SEEK_SET)!=-1) {
-				result=(SetEndOfFile((HANDLE)
-					getHandleFromFileDescriptor(fd()))==
-					TRUE)?0:-1;
-				if (lseek(saved,SEEK_SET)==-1) {
-					result=-1;
-				}
-			}
 		#else
 			#error no ftruncate or anything like it
 		#endif
