@@ -445,7 +445,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   one pid, and process::spawn() handle leaks, on Windows; wait() keeps the
   pid in the handle map with a NULL handle (pid spawned here, handle already
   released), so a second wait returns false with no OpenProcess() call, and a
-  new spawn() that reuses the pid replaces the entry
+  new spawn() that reuses the pid replaces the entry; setWaitForChildren(true)
+  makes spawn() close the handle, and a later wait() fails, as on unix
 - fixed process::wait() to set the exit status on unix
 - fixed environment::getValue() freeing its last return value on Windows
 - fixed environment on Windows to free its getValue() and setValue() strings at dll unload

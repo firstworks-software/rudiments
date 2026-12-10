@@ -426,6 +426,7 @@ static char *quoteArg(const char *arg) {
 // was spawned here, but its handle has already been released
 static dictionary< pid_t, HANDLE >	_spawnedhandles;
 static threadmutex			_spawnedhandlesmutex;
+static bool				_closespawnedhandles=false;
 #endif
 
 pid_t process::spawn(const char *command,
@@ -527,9 +528,17 @@ pid_t process::spawn(const char *command,
 		// close the thread handle
 		CloseHandle(pi.hThread);
 		#if defined(_WIN32)
-			// keep the process handle for wait
+			// Keep the process handle for wait, unless
+			// setWaitForChildren(true) was called.  Then release it
+			// now, as the automatic wait does on unix, and a later
+			// wait on the child fails.
+			HANDLE	h=pi.hProcess;
+			if (_closespawnedhandles) {
+				CloseHandle(h);
+				h=NULL;
+			}
 			_spawnedhandlesmutex.lock();
-			_spawnedhandles.setValue(pi.dwProcessId,pi.hProcess);
+			_spawnedhandles.setValue(pi.dwProcessId,h);
 			_spawnedhandlesmutex.unlock();
 		#else
 			CloseHandle(pi.hProcess);
@@ -1175,6 +1184,9 @@ void process::setWaitForChildren(bool wait) {
 		_deadchildhandler.removeAllFlags();
 		_deadchildhandler.handleSignal(SIGCHLD);
 	}
+	#endif
+	#if defined(RUDIMENTS_HAVE_CREATE_PROCESS) && defined(_WIN32)
+	_closespawnedhandles=wait;
 	#endif
 }
 

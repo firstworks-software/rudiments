@@ -146,6 +146,29 @@ int main(int argc, const char **argv) {
 		process::wait(childpid,&status) && status==6);
 	file::remove("p.p.exe");
 
+	// spawn must not keep handles when waiting for children
+	process::setWaitForChildren(true);
+	spawned=true;
+	GetProcessHandleCount(GetCurrentProcess(),&before);
+	for (uint16_t i=0; i<20; i++) {
+		childpid=process::spawn(childcmd.getString(),childargs0,false);
+		spawned=(spawned && childpid>1);
+	}
+	GetProcessHandleCount(GetCurrentProcess(),&after);
+	test("setWaitForChildren spawn handle count",
+		spawned && after<=before+5);
+
+	// wait fails on a child spawned while waiting for children
+	childpid=process::spawn(childcmd.getString(),childargs0,false);
+	test("setWaitForChildren wait",childpid>1 && !process::wait(childpid));
+
+	// wait works again once waiting for children is off
+	process::setWaitForChildren(false);
+	status=-1;
+	childpid=process::spawn(childcmd.getString(),childargs3,false);
+	test("setWaitForChildren off",
+		childpid>1 && process::wait(childpid,&status) && status==3);
+
 	signalmanager::alarm(0);
 	stdoutput.printf("\n");
 #endif
