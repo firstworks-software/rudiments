@@ -1042,7 +1042,7 @@ blksize_t file::getBlockSize() {
 }
 
 int64_t file::getBlockCount() {
-	#ifdef RUDIMENTS_HAVE_BLKCNT_T
+	#ifdef RUDIMENTS_HAVE_ST_BLOCKS
 		return pvt->_st.st_blocks;
 	#else
 		// count 512-byte units, as st_blocks does

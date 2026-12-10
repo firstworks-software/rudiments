@@ -1471,6 +1471,9 @@
 /* Some systems have struct timeval */
 /* #undef RUDIMENTS_HAVE_STRUCT_TIMEVAL */
 
+/* Some systems have st_blocks in struct stat */
+/* #undef RUDIMENTS_HAVE_ST_BLOCKS */
+
 /* Some systems have swab with a char * argument */
 #define RUDIMENTS_HAVE_SWAB_CHAR 1
 
