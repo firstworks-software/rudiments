@@ -218,14 +218,22 @@ class RUDIMENTS_DLLSPEC process {
 		/** Send signal "signum" to process "processid".
 		 *
 		 *  On Windows, SIGINT sends Ctrl-C and SIGTERM sends
-		 *  Ctrl-Break.  Other signals, except SIGKILL and
-		 *  the crash signals, act like SIGTERM.  A process
-		 *  with Ctrl-C disabled does not get SIGINT.  A
-		 *  process that spawn() started normally gets it,
+		 *  Ctrl-Break.  The crash signals, SIGABRT, SIGFPE,
+		 *  SIGILL and SIGSEGV, each raise the matching
+		 *  exception on a new thread in the target.  Other
+		 *  signals, except SIGKILL, act like SIGTERM.  A
+		 *  process with Ctrl-C disabled does not get SIGINT.
+		 *  A process that spawn() started normally gets it,
 		 *  because spawn() clears the Ctrl-C disable bit when
 		 *  it can.  Signal 0 checks that the process is
-		 *  running.  For SIGINT and SIGTERM, the sender and
-		 *  the target must have the same bitness.
+		 *  running.  For SIGINT, SIGTERM and the crash
+		 *  signals, the sender and the target must have the
+		 *  same bitness.
+		 *
+		 *  On Windows, a crash signal can block for up to a
+		 *  second while the thread ends.  If the handler in
+		 *  the target runs longer than that, a small block of
+		 *  memory is left in the target.
 		 *
 		 *  Returns true on success and false on failure. */
 		static	bool	sendSignal(pid_t processid, int32_t signum);

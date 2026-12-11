@@ -530,7 +530,7 @@ static void enableCtrlC(HANDLE child) {
 	}
 }
 
-static bool sendCtrlEvent(pid_t processid, DWORD event) {
+static HANDLE openTargetProcess(pid_t processid) {
 
 	// open the target process
 	HANDLE	targetprocess=OpenProcess(PROCESS_CREATE_THREAD|
@@ -542,7 +542,7 @@ static bool sendCtrlEvent(pid_t processid, DWORD event) {
 	if (!targetprocess) {
 		error::setErrorNumber(
 			(GetLastError()==ERROR_ACCESS_DENIED)?EPERM:ESRCH);
-		return false;
+		return NULL;
 	}
 
 	// the sender and target must have the same bitness
@@ -553,6 +553,16 @@ static bool sendCtrlEvent(pid_t processid, DWORD event) {
 		senderwow64!=targetwow64) {
 		CloseHandle(targetprocess);
 		RUDIMENTS_SET_ENOSYS
+		return NULL;
+	}
+	return targetprocess;
+}
+
+static bool sendCtrlEvent(pid_t processid, DWORD event) {
+
+	// open the target process
+	HANDLE	targetprocess=openTargetProcess(processid);
+	if (!targetprocess) {
 		return false;
 	}
 
@@ -646,6 +656,93 @@ static bool raiseCtrlEvent(DWORD event) {
 	}
 	WaitForSingleObject(thread,INFINITE);
 	CloseHandle(thread);
+	return true;
+}
+
+static DWORD crashException(int32_t signum) {
+
+	// The crash filter in signalclasses.cpp must map each of these codes
+	// back to the same signal.
+	switch (signum) {
+		case SIGSEGV:
+			return EXCEPTION_ACCESS_VIOLATION;
+		case SIGFPE:
+			return EXCEPTION_INT_DIVIDE_BY_ZERO;
+		case SIGILL:
+			return EXCEPTION_ILLEGAL_INSTRUCTION;
+		case SIGABRT:
+			// c++ throw
+			return 0xE06D7363;
+	}
+	return 0;
+}
+
+static bool sendCrashException(pid_t processid, DWORD code) {
+
+	// open the target process
+	HANDLE	targetprocess=openTargetProcess(processid);
+	if (!targetprocess) {
+		return false;
+	}
+
+	// find RtlRaiseException
+	FARPROC	rtlraiseexception=NULL;
+	HMODULE	ntdll=GetModuleHandle("ntdll");
+	if (ntdll) {
+		rtlraiseexception=GetProcAddress(ntdll,"RtlRaiseException");
+	}
+	if (!rtlraiseexception) {
+		CloseHandle(targetprocess);
+		RUDIMENTS_SET_ENOSYS
+		return false;
+	}
+
+	// build a continuable exception record
+	EXCEPTION_RECORD	record;
+	bytestring::zero(&record,sizeof(record));
+	record.ExceptionCode=code;
+
+	// RtlRaiseException writes the exception address into the record, so
+	// the copy in the target must be writable.
+	void	*remoterecord=VirtualAllocEx(targetprocess,NULL,
+						sizeof(record),
+						MEM_COMMIT|MEM_RESERVE,
+						PAGE_READWRITE);
+	if (!remoterecord) {
+		CloseHandle(targetprocess);
+		error::setErrorNumber(EAGAIN);
+		return false;
+	}
+	if (!WriteProcessMemory(targetprocess,remoterecord,
+					&record,sizeof(record),NULL)) {
+		VirtualFreeEx(targetprocess,remoterecord,0,MEM_RELEASE);
+		CloseHandle(targetprocess);
+		error::setErrorNumber(EAGAIN);
+		return false;
+	}
+
+	// RtlRaiseException takes one pointer, as a thread start routine
+	// does.  The exception is continuable, so the thread ends when the
+	// target's handler returns.  ntdll loads at the same address in every
+	// process of one bitness, so the address is valid in the target too.
+	HANDLE	thread=CreateRemoteThread(targetprocess,NULL,0,
+				(LPTHREAD_START_ROUTINE)rtlraiseexception,
+				remoterecord,0,NULL);
+	if (!thread) {
+		VirtualFreeEx(targetprocess,remoterecord,0,MEM_RELEASE);
+		CloseHandle(targetprocess);
+		error::setErrorNumber(EAGAIN);
+		return false;
+	}
+
+	// Free the record only after the thread ends.  A handler that blocks
+	// can outlast the wait, and then the record stays in the target.  If
+	// the handler ended the target, then the free fails, which is harmless.
+	if (WaitForSingleObject(thread,1000)==WAIT_OBJECT_0) {
+		VirtualFreeEx(targetprocess,remoterecord,0,MEM_RELEASE);
+	}
+	CloseHandle(thread);
+	CloseHandle(targetprocess);
 	return true;
 }
 #endif
@@ -967,11 +1064,13 @@ bool process::sendSignal(pid_t processid, int32_t signum) {
 				return sendCtrlEvent(processid,
 							CTRL_BREAK_EVENT);
 			case SIGKILL:
+				break;
 			case SIGABRT:
 			case SIGFPE:
 			case SIGILL:
 			case SIGSEGV:
-				break;
+				return sendCrashException(processid,
+							crashException(signum));
 			default:
 				// other signals have no windows equivalent
 				// and act like SIGTERM
@@ -979,42 +1078,17 @@ bool process::sendSignal(pid_t processid, int32_t signum) {
 							CTRL_BREAK_EVENT);
 		}
 
-		// decide what access rights we need
-		DWORD	accessrights=PROCESS_TERMINATE;
-		if (signum!=SIGKILL) {
-			accessrights=PROCESS_CREATE_THREAD|
-					PROCESS_QUERY_INFORMATION|
-					PROCESS_VM_OPERATION|
-					PROCESS_VM_WRITE|
-					PROCESS_VM_READ;
-		}
-
 		// open the target process
-		HANDLE	targetprocess=OpenProcess(accessrights,FALSE,processid);
+		HANDLE	targetprocess=OpenProcess(PROCESS_TERMINATE,
+							FALSE,processid);
 		if (!targetprocess) {
 			return false;
 		}
 
 		// for SIGKILL we just need to call TerminateProcess
-		if (signum==SIGKILL) {
-			bool	result=(TerminateProcess(targetprocess,1)!=0);
-			CloseHandle(targetprocess);
-			return result;
-		}
-
-		// For SIGABRT, SIGFPE, SIGILL and SIGSEGV we can trigger the
-		// target process' unhandled exception filter by creating a
-		// thread aimed at NULL.
-		HANDLE	otherthread=
-			CreateRemoteThread(targetprocess,
-					NULL,0,
-					(LPTHREAD_START_ROUTINE)NULL,
-					NULL,0,NULL);
-		if (otherthread) {
-			CloseHandle(otherthread);
-		}
+		bool	result=(TerminateProcess(targetprocess,1)!=0);
 		CloseHandle(targetprocess);
-		return otherthread!=NULL;
+		return result;
 	#else
 		RUDIMENTS_SET_ENOSYS
 		return false;
@@ -1041,21 +1115,15 @@ bool process::raiseSignal(int32_t signum) {
 						INVALID_HANDLE_VALUE,1)) {
 					return true;
 				}
-			case SIGFPE:
-				{
-					// crash on purpose
-					uint16_t	a=1;
-					uint16_t	b=0;
-					uint16_t	c=a/b;
-				}
+				return false;
 			case SIGABRT:
+			case SIGFPE:
 			case SIGILL:
 			case SIGSEGV:
-				{
-					// crash on purpose
-					void (*f)(void)=NULL;
-					f();
-				}
+				// The exception is continuable, so this call
+				// returns when the handler returns.
+				RaiseException(crashException(signum),0,0,NULL);
+				return true;
 		}
 		return false;
 	#elif defined(RUDIMENTS_HAVE_RAISE)

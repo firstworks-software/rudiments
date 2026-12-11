@@ -604,7 +604,8 @@ int32_t signalhandlerprivate::_crashSignal(DWORD code) {
 		case EXCEPTION_INT_OVERFLOW:
 			return SIGFPE;
 		case 0xE06D7363:
-			// uncaught c++ throw
+			// uncaught c++ throw, or process::raiseSignal(SIGABRT)
+			// or process::sendSignal(SIGABRT)
 			return SIGABRT;
 	}
 	return 0;
@@ -615,7 +616,8 @@ LONG WINAPI signalhandlerprivate::_crashFilter(
 
 	// abort() and raise() go through the CRT, which ends the process
 	// with exit code 3, so a SIGABRT handler is only reached by an
-	// uncaught C++ throw.
+	// uncaught C++ throw, or by process::raiseSignal() or
+	// process::sendSignal(), which raise the same exception code.
 	int32_t	sig=_crashSignal(ei->ExceptionRecord->ExceptionCode);
 	if (!sig || _crashblocked[sig]) {
 		return EXCEPTION_CONTINUE_SEARCH;

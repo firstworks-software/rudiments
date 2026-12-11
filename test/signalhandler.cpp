@@ -47,9 +47,20 @@ void recordOtherSignal(int32_t sig) {
 }
 
 void handleCrashSignal(int32_t sig) {
-	// A crash handler that returns runs again and again on Windows,
-	// so end the process here, with the signal it got as the exit code.
+	// A crash handler that returns after a real fault runs again and
+	// again on Windows, so end the process here, with the signal it got
+	// as the exit code.
 	process::exitImmediately(sig);
+}
+
+// the last signal that countCrashSignal got, and how often it ran
+volatile int32_t	crashgot=0;
+volatile int32_t	crashcount=0;
+
+// a crash handler that returns, which runs once for a raised or sent signal
+void countCrashSignal(int32_t sig) {
+	crashgot=sig;
+	crashcount++;
 }
 
 pid_t	childpid=-1;
@@ -179,6 +190,12 @@ void waitForSignal() {
 	}
 }
 
+void waitForCrashSignal() {
+	for (uint16_t i=0; i<10 && !crashcount; i++) {
+		snooze::macrosnooze(1);
+	}
+}
+
 void waitForShutDownFlag() {
 	for (uint16_t i=0; i<10 && !process::getShutDownFlag(); i++) {
 		snooze::macrosnooze(1);
@@ -234,7 +251,7 @@ int32_t modeSignal(const char *mode) {
 	return SIGABRT;
 }
 
-// Windows ends the process with the exception, so use a real fault
+// make a real fault on Windows, not a raise
 void fault(int32_t sig) {
 	#ifdef _WIN32
 		volatile int32_t	*badptr=NULL;
@@ -364,6 +381,52 @@ int32_t ctrlMode(const char *mode) {
 	// wait for the signal to end this process
 	createReadyFile();
 	snooze::macrosnooze(10);
+	return NOSIGNAL;
+}
+
+// The child of a crashraise-*, crashsend-*, crashraiseret-* or
+// crashsendret-* mode.  It sets handlers for all four crash signals, then
+// raises the signal that the mode names in itself, or waits for the parent
+// to send it.  Returns the exit code, which is 0 when a handler that
+// returns ran once, and NOSIGNAL if it did not.  The other modes expect
+// the handler to end the process.
+int32_t crashSignalMode(const char *mode) {
+
+	int32_t	sig=modeSignal(mode);
+	bool	raised=false;
+
+	if (!charstring::compare(mode,"crashraise-",11)) {
+
+		// the handler should end this process with the signal as the
+		// exit code
+		setAllHandlers(handleCrashSignal);
+		process::raiseSignal(sig);
+
+	} else if (!charstring::compare(mode,"crashsend-",10)) {
+
+		// the handler should end this process with the signal as the
+		// exit code
+		setAllHandlers(handleCrashSignal);
+		createReadyFile();
+		snooze::macrosnooze(10);
+
+	} else if (!charstring::compare(mode,"crashraiseret-",14)) {
+
+		// the handler should run once, and the raise should return
+		setAllHandlers(countCrashSignal);
+		raised=process::raiseSignal(sig);
+		return (raised && crashgot==sig && crashcount==1)?
+							0:NOSIGNAL;
+
+	} else if (!charstring::compare(mode,"crashsendret-",13)) {
+
+		// the handler should run once, so wait for more calls
+		setAllHandlers(countCrashSignal);
+		createReadyFile();
+		waitForCrashSignal();
+		snooze::macrosnooze(1);
+		return (crashgot==sig && crashcount==1)?0:NOSIGNAL;
+	}
 	return NOSIGNAL;
 }
 
@@ -690,6 +753,66 @@ int main(int argc, const char **argv) {
 
 		stdoutput.printf("\n");
 
+		stdoutput.printf("crash raised...\n");
+		test("SIGSEGV",
+			runChild(cmd.getString(),"crashraise-segv",
+						0,true,0,SIGSEGV));
+		test("SIGFPE",
+			runChild(cmd.getString(),"crashraise-fpe",
+						0,true,0,SIGFPE));
+		test("SIGILL",
+			runChild(cmd.getString(),"crashraise-ill",
+						0,true,0,SIGILL));
+		test("SIGABRT",
+			runChild(cmd.getString(),"crashraise-abrt",
+						0,true,0,SIGABRT));
+		stdoutput.printf("\n");
+
+		stdoutput.printf("crash sent...\n");
+		test("SIGSEGV",
+			runChild(cmd.getString(),"crashsend-segv",
+						SIGSEGV,true,0,SIGSEGV));
+		test("SIGFPE",
+			runChild(cmd.getString(),"crashsend-fpe",
+						SIGFPE,true,0,SIGFPE));
+		test("SIGILL",
+			runChild(cmd.getString(),"crashsend-ill",
+						SIGILL,true,0,SIGILL));
+		test("SIGABRT",
+			runChild(cmd.getString(),"crashsend-abrt",
+						SIGABRT,true,0,SIGABRT));
+		stdoutput.printf("\n");
+
+		stdoutput.printf("crash raised, handler returns...\n");
+		test("SIGSEGV",
+			runChild(cmd.getString(),"crashraiseret-segv",
+						0,true,0,0));
+		test("SIGFPE",
+			runChild(cmd.getString(),"crashraiseret-fpe",
+						0,true,0,0));
+		test("SIGILL",
+			runChild(cmd.getString(),"crashraiseret-ill",
+						0,true,0,0));
+		test("SIGABRT",
+			runChild(cmd.getString(),"crashraiseret-abrt",
+						0,true,0,0));
+		stdoutput.printf("\n");
+
+		stdoutput.printf("crash sent, handler returns...\n");
+		test("SIGSEGV",
+			runChild(cmd.getString(),"crashsendret-segv",
+						SIGSEGV,true,0,0));
+		test("SIGFPE",
+			runChild(cmd.getString(),"crashsendret-fpe",
+						SIGFPE,true,0,0));
+		test("SIGILL",
+			runChild(cmd.getString(),"crashsendret-ill",
+						SIGILL,true,0,0));
+		test("SIGABRT",
+			runChild(cmd.getString(),"crashsendret-abrt",
+						SIGABRT,true,0,0));
+		stdoutput.printf("\n");
+
 		// A raise reaches only the caller, so the parent must get no
 		// signal and survive.  Set handlers that record one, which on
 		// Windows also enables Ctrl-C in the parent.
@@ -787,6 +910,11 @@ int main(int argc, const char **argv) {
 	} else if (!charstring::compare(mode,"raise-",6)) {
 
 		return raiseMode(mode);
+
+	} else if (!charstring::compare(mode,"crashraise",10) ||
+			!charstring::compare(mode,"crashsend",9)) {
+
+		return crashSignalMode(mode);
 
 	} else if (!charstring::compare(mode,"signal0")) {
 
