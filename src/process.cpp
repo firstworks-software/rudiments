@@ -588,6 +588,66 @@ static bool sendCtrlEvent(pid_t processid, DWORD event) {
 	CloseHandle(targetprocess);
 	return (otherthread!=NULL);
 }
+
+static bool raiseCtrlEvent(DWORD event) {
+
+	// find CtrlRoutine
+	FARPROC	ctrlroutine=NULL;
+	HMODULE	lib=GetModuleHandle("kernel32");
+	if (lib) {
+		ctrlroutine=GetProcAddress(lib,"CtrlRoutine");
+	}
+	if (!ctrlroutine) {
+		lib=GetModuleHandle("kernelbase");
+		if (lib) {
+			ctrlroutine=GetProcAddress(lib,"CtrlRoutine");
+		}
+	}
+	if (!ctrlroutine) {
+		RUDIMENTS_SET_ENOSYS
+		return false;
+	}
+	LPTHREAD_START_ROUTINE	routine=(LPTHREAD_START_ROUTINE)ctrlroutine;
+
+	// get the start address of this thread from
+	// ThreadQuerySetWin32StartAddress
+	void	*startaddress=NULL;
+	HMODULE	ntdll=GetModuleHandle("ntdll");
+	if (ntdll) {
+		LONG	(NTAPI *ntqueryinformationthread)
+				(HANDLE,ULONG,void *,ULONG,ULONG *)=
+			(LONG (NTAPI *)(HANDLE,ULONG,void *,ULONG,ULONG *))
+				GetProcAddress(ntdll,
+						"NtQueryInformationThread");
+		if (ntqueryinformationthread &&
+			ntqueryinformationthread(GetCurrentThread(),9,
+						&startaddress,
+						sizeof(startaddress),
+						NULL)!=0) {
+			startaddress=NULL;
+		}
+	}
+
+	// Windows runs one console control handler at a time, so a raise from
+	// inside a handler would wait forever on a new thread.  Run CtrlRoutine
+	// on this thread instead.
+	if (startaddress==(void *)ctrlroutine) {
+		routine((void *)(size_t)event);
+		return true;
+	}
+
+	// Otherwise, run CtrlRoutine on a new thread, as Windows does for a
+	// real Ctrl-C or Ctrl-Break, and wait for the handlers to finish.
+	HANDLE	thread=CreateThread(NULL,0,routine,
+					(void *)(size_t)event,0,NULL);
+	if (!thread) {
+		error::setErrorNumber(EAGAIN);
+		return false;
+	}
+	WaitForSingleObject(thread,INFINITE);
+	CloseHandle(thread);
+	return true;
+}
 #endif
 
 pid_t process::spawn(const char *command,
@@ -973,12 +1033,9 @@ bool process::raiseSignal(int32_t signum) {
 					SetConsoleCtrlHandler(
 						(PHANDLER_ROUTINE)NULL,FALSE);
 				}
-				if (GenerateConsoleCtrlEvent(
-						(signum==SIGINT)?
-						CTRL_C_EVENT:CTRL_BREAK_EVENT,
-						0)) {
-					return true;
-				}
+				return raiseCtrlEvent((signum==SIGINT)?
+							CTRL_C_EVENT:
+							CTRL_BREAK_EVENT);
 			case SIGKILL:
 				if (TerminateProcess(
 						INVALID_HANDLE_VALUE,1)) {

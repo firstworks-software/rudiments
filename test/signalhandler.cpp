@@ -14,6 +14,7 @@
 #include "test.cpp"
 #ifdef _WIN32
 	#include <intrin.h>
+	#include <windows.h>
 #endif
 
 // the child creates this file once its handler is set
@@ -148,6 +149,24 @@ bool runChild(const char *cmd,
 		}
 		return (state==EXIT_CHILDSTATECHANGE && status==exitstatus);
 	#endif
+}
+
+// how many signals the parent got in the raise cases, never reset
+volatile int32_t	parentgot=0;
+void countParentSignal(int32_t sig) {
+	parentgot++;
+}
+
+// A child that raises a signal in itself shares the parent's console, so
+// the parent must get no signal.
+bool runRaiseChild(const char *cmd, const char *mode, int32_t killedby) {
+	int32_t	before=parentgot;
+	bool	result=runChild(cmd,mode,0,false,killedby,0);
+	#ifdef _WIN32
+		// the parent's handler runs on its own thread, so give it time
+		snooze::macrosnooze(1);
+	#endif
+	return (result && parentgot==before);
 }
 
 void createReadyFile() {
@@ -348,6 +367,158 @@ int32_t ctrlMode(const char *mode) {
 	return NOSIGNAL;
 }
 
+// how often each handler ran, SIGINT first, and whether every raise
+// that a handler made returned true
+volatile int32_t	handled[2]={0,0};
+volatile bool		nestedok=true;
+
+int32_t handledIndex(int32_t sig) {
+	return (sig==SIGINT)?0:1;
+}
+
+void countSignal(int32_t sig) {
+	handled[handledIndex(sig)]++;
+}
+
+// count the signal, then raise the other one
+void countAndRaiseOther(int32_t sig) {
+	int32_t	other=(sig==SIGINT)?SIGTERM:SIGINT;
+	countSignal(sig);
+	if (!process::raiseSignal(other)) {
+		nestedok=false;
+	}
+	#ifndef _WIN32
+		// the handler mask is empty, so the other handler has run
+		if (!handled[handledIndex(other)]) {
+			nestedok=false;
+		}
+	#endif
+}
+
+// count the signal, then raise it once more
+void countAndRaiseSame(int32_t sig) {
+	countSignal(sig);
+	if (handled[handledIndex(sig)]==1 && !process::raiseSignal(sig)) {
+		nestedok=false;
+	}
+}
+
+// make the signal end the process, then raise it
+void raiseDefault(int32_t sig) {
+	setHandler((void(*)(int32_t))SIG_DFL,sig);
+	process::raiseSignal(sig);
+}
+
+// The child of a raise-int-* or raise-term-* mode.  It raises SIGINT or
+// SIGTERM in itself.  Returns the exit code, which is 0 when the raise had
+// the effect that the mode expects, and NOSIGNAL if it did not.  A mode that
+// expects the raise to end the process returns NOSIGNAL if it did not.
+int32_t raiseMode(const char *mode) {
+
+	// the signal to raise, and the other one
+	const char	*name=mode+6;
+	bool		isint=!charstring::compare(name,"int-",4);
+	int32_t		sig=(isint)?SIGINT:SIGTERM;
+	int32_t		other=(isint)?SIGTERM:SIGINT;
+	const char	*what=name+((isint)?4:5);
+
+	// keep the handlers alive, as a program that sets them does
+	signalhandler	hndlr;
+	signalhandler	otherhndlr;
+	void		(*dfl)(int32_t)=(void(*)(int32_t))SIG_DFL;
+	void		(*ign)(int32_t)=(void(*)(int32_t))SIG_IGN;
+	bool		raised=false;
+
+	if (!charstring::compare(what,"none")) {
+
+		// the raise should end this process
+		process::raiseSignal(sig);
+		return NOSIGNAL;
+
+	} else if (!charstring::compare(what,"default")) {
+
+		// the raise should end this process
+		hndlr.setHandler(dfl);
+		hndlr.handleSignal(sig);
+		process::raiseSignal(sig);
+		return NOSIGNAL;
+
+	} else if (!charstring::compare(what,"ignore")) {
+
+		// ignore the raise
+		hndlr.setHandler(ign);
+		hndlr.handleSignal(sig);
+		return (process::raiseSignal(sig))?0:NOSIGNAL;
+
+	} else if (!charstring::compare(what,"handler")) {
+
+		// the handler should have run when the raise returns
+		hndlr.setHandler(recordSignal);
+		hndlr.handleSignal(sig);
+		raised=process::raiseSignal(sig);
+		return (raised && gotsig==sig)?0:NOSIGNAL;
+
+	} else if (!charstring::compare(what,"ignoresigs")) {
+
+		// the handler should not run
+		hndlr.setHandler(recordSignal);
+		hndlr.handleSignal(sig);
+		ignoreOnly(sig);
+		raised=process::raiseSignal(sig);
+		return (raised && !gotsig)?0:NOSIGNAL;
+
+	} else if (!charstring::compare(what,"nestedother")) {
+
+		// both handlers should have run when the raise returns
+		hndlr.setHandler(countAndRaiseOther);
+		hndlr.handleSignal(sig);
+		otherhndlr.setHandler(countSignal);
+		otherhndlr.handleSignal(other);
+		raised=process::raiseSignal(sig);
+		return (raised && nestedok &&
+			handled[handledIndex(sig)]==1 &&
+			handled[handledIndex(other)]==1)?0:NOSIGNAL;
+
+	} else if (!charstring::compare(what,"nestedsame")) {
+
+		// the handler should have run twice when the raise returns
+		hndlr.setHandler(countAndRaiseSame);
+		hndlr.handleSignal(sig);
+		raised=process::raiseSignal(sig);
+		return (raised && nestedok &&
+			handled[handledIndex(sig)]==2)?0:NOSIGNAL;
+
+	} else if (!charstring::compare(what,"nesteddie")) {
+
+		// the raise in the handler should end this process
+		hndlr.setHandler(raiseDefault);
+		hndlr.handleSignal(sig);
+		process::raiseSignal(sig);
+		return NOSIGNAL;
+
+	#ifdef _WIN32
+	} else if (!charstring::compare(what,"disabled")) {
+
+		// the handler should run with Ctrl-C disabled after it was set
+		hndlr.setHandler(recordSignal);
+		hndlr.handleSignal(sig);
+		SetConsoleCtrlHandler((PHANDLER_ROUTINE)NULL,TRUE);
+		raised=process::raiseSignal(sig);
+		return (raised && gotsig==sig)?0:NOSIGNAL;
+
+	} else if (!charstring::compare(what,"noconsole")) {
+
+		// the handler should run with no console
+		hndlr.setHandler(recordSignal);
+		hndlr.handleSignal(sig);
+		FreeConsole();
+		raised=process::raiseSignal(sig);
+		return (raised && gotsig==sig)?0:NOSIGNAL;
+	#endif
+	}
+	return NOSIGNAL;
+}
+
 int main(int argc, const char **argv) {
 
 	if (argc==1) {
@@ -518,6 +689,91 @@ int main(int argc, const char **argv) {
 		#endif
 
 		stdoutput.printf("\n");
+
+		// A raise reaches only the caller, so the parent must get no
+		// signal and survive.  Set handlers that record one, which on
+		// Windows also enables Ctrl-C in the parent.
+		signalhandler	recordhandler;
+		recordhandler.setHandler(countParentSignal);
+		recordhandler.handleSignal(SIGINT);
+		recordhandler.handleSignal(SIGTERM);
+
+		stdoutput.printf("raise SIGINT...\n");
+		test("handler",
+			runRaiseChild(cmd.getString(),"raise-int-handler",
+						0));
+		test("SIG_IGN handler",
+			runRaiseChild(cmd.getString(),"raise-int-ignore",
+						0));
+		test("SIG_DFL handler",
+			runRaiseChild(cmd.getString(),"raise-int-default",
+						SIGINT));
+		test("no handler",
+			runRaiseChild(cmd.getString(),"raise-int-none",
+						SIGINT));
+		test("signal ignored",
+			runRaiseChild(cmd.getString(),"raise-int-ignoresigs",
+						0));
+		test("handler raises the other signal",
+			runRaiseChild(cmd.getString(),"raise-int-nestedother",
+						0));
+		test("handler raises the same signal",
+			runRaiseChild(cmd.getString(),"raise-int-nestedsame",
+						0));
+		test("handler sets SIG_DFL and raises",
+			runRaiseChild(cmd.getString(),"raise-int-nesteddie",
+						SIGINT));
+		#ifdef _WIN32
+		test("Ctrl-C disabled after handler set",
+			runRaiseChild(cmd.getString(),"raise-int-disabled",0));
+		test("no console",
+			runRaiseChild(cmd.getString(),"raise-int-noconsole",0));
+		#endif
+		stdoutput.printf("\n");
+
+		stdoutput.printf("raise SIGTERM...\n");
+		test("handler",
+			runRaiseChild(cmd.getString(),"raise-term-handler",
+						0));
+		test("SIG_IGN handler",
+			runRaiseChild(cmd.getString(),"raise-term-ignore",
+						0));
+		test("SIG_DFL handler",
+			runRaiseChild(cmd.getString(),"raise-term-default",
+						SIGTERM));
+		test("no handler",
+			runRaiseChild(cmd.getString(),"raise-term-none",
+						SIGTERM));
+		test("signal ignored",
+			runRaiseChild(cmd.getString(),"raise-term-ignoresigs",
+						0));
+		test("handler raises the other signal",
+			runRaiseChild(cmd.getString(),"raise-term-nestedother",
+						0));
+		test("handler raises the same signal",
+			runRaiseChild(cmd.getString(),"raise-term-nestedsame",
+						0));
+		test("handler sets SIG_DFL and raises",
+			runRaiseChild(cmd.getString(),"raise-term-nesteddie",
+						SIGTERM));
+		#ifdef _WIN32
+		test("no console",
+			runRaiseChild(cmd.getString(),"raise-term-noconsole",
+						0));
+		#endif
+		stdoutput.printf("\n");
+
+		// a late signal in the parent shows here
+		snooze::macrosnooze(1);
+		test("parent got no signal",parentgot==0);
+		stdoutput.printf("\n");
+
+		// restore the default handlers
+		signalhandler	restorehandler;
+		restorehandler.setHandler((void(*)(int32_t))SIG_DFL);
+		restorehandler.handleSignal(SIGINT);
+		restorehandler.handleSignal(SIGTERM);
+
 		return 0;
 	}
 
@@ -527,6 +783,10 @@ int main(int argc, const char **argv) {
 		!charstring::compare(mode,"ctrlbreak-",10)) {
 
 		return ctrlMode(mode);
+
+	} else if (!charstring::compare(mode,"raise-",6)) {
+
+		return raiseMode(mode);
 
 	} else if (!charstring::compare(mode,"signal0")) {
 
