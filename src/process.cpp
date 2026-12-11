@@ -578,6 +578,8 @@ static bool sendCtrlEvent(pid_t processid, DWORD event) {
 			ctrlroutine=GetProcAddress(lib,"CtrlRoutine");
 		}
 	}
+	// 32-bit Windows before Windows 7 does not export CtrlRoutine, so
+	// ENOSYS is the documented result there.
 	if (!ctrlroutine) {
 		CloseHandle(targetprocess);
 		RUDIMENTS_SET_ENOSYS
@@ -613,9 +615,16 @@ static bool raiseCtrlEvent(DWORD event) {
 			ctrlroutine=GetProcAddress(lib,"CtrlRoutine");
 		}
 	}
+	// 32-bit Windows before Windows 7 does not export CtrlRoutine, so
+	// ENOSYS is the documented result there.
 	if (!ctrlroutine) {
 		RUDIMENTS_SET_ENOSYS
 		return false;
+	}
+
+	// Ctrl-C reaches no handler while it is disabled, so enable it first.
+	if (event==CTRL_C_EVENT) {
+		SetConsoleCtrlHandler((PHANDLER_ROUTINE)NULL,FALSE);
 	}
 	LPTHREAD_START_ROUTINE	routine=(LPTHREAD_START_ROUTINE)ctrlroutine;
 
@@ -1101,12 +1110,6 @@ bool process::raiseSignal(int32_t signum) {
 			case SIGINT:
 			case SIGTERM:
 				// SIGINT is Ctrl-C and SIGTERM is Ctrl-Break.
-				// Ctrl-C reaches no handler while it is
-				// disabled, so enable it first.
-				if (signum==SIGINT) {
-					SetConsoleCtrlHandler(
-						(PHANDLER_ROUTINE)NULL,FALSE);
-				}
 				return raiseCtrlEvent((signum==SIGINT)?
 							CTRL_C_EVENT:
 							CTRL_BREAK_EVENT);

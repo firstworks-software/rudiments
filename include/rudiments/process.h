@@ -230,6 +230,11 @@ class RUDIMENTS_DLLSPEC process {
 		 *  signals, the sender and the target must have the
 		 *  same bitness.
 		 *
+		 *  On Windows, SIGINT and SIGTERM need a kernel32 that
+		 *  exports CtrlRoutine.  32-bit Windows before Windows 7
+		 *  does not, so on 32-bit Server 2003, Vista and Server
+		 *  2008 they fail with ENOSYS.
+		 *
 		 *  On Windows, a crash signal can block for up to a
 		 *  second while the thread ends.  If the handler in
 		 *  the target runs longer than that, a small block of
@@ -239,6 +244,8 @@ class RUDIMENTS_DLLSPEC process {
 		static	bool	sendSignal(pid_t processid, int32_t signum);
 
 		/** Send signal "signum" to self.
+		 *  On Windows, SIGINT and SIGTERM fail with ENOSYS on the
+		 *  same versions as for sendSignal().
 		 *  Returns true on success and false on failure. */
 		static	bool	raiseSignal(int32_t signum);
 		

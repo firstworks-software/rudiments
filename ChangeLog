@@ -98,6 +98,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   sys::getMaxUInt()
 
 ### Changed
+- process::sendSignal() and raiseSignal() fail with ENOSYS for SIGINT and
+  SIGTERM on 32-bit Windows Server 2003, Vista and Server 2008
 - encryption and hash isSupported() is a non-pure virtual now, defaulting
   to true instead of forcing every subclass to implement it, matching the
   existing bignumber/rng precedent; sha1, sha256, sha512, and md5 dropped
