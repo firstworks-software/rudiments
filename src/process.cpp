@@ -21,9 +21,6 @@
 	#include <rudiments/threadmutex.h>
 	#include <rudiments/dictionary.h>
 #endif
-#if defined(RUDIMENTS_HAVE_GENERATECONSOLECTRLEVENT)
-	#include <rudiments/sys.h>
-#endif
 #ifdef RUDIMENTS_HAVE_EXECINFO_H
 	#include <execinfo.h>
 #endif
@@ -429,6 +426,170 @@ static threadmutex			_spawnedhandlesmutex;
 static bool				_closespawnedhandles=false;
 #endif
 
+#if defined(_WIN32)
+static bool isWow64(HANDLE process, BOOL *wow64) {
+
+	// without IsWow64Process, there is no WOW64
+	*wow64=FALSE;
+	HMODULE	kernel32=GetModuleHandle("kernel32");
+	if (!kernel32) {
+		return true;
+	}
+	BOOL	(WINAPI *iswow64process)(HANDLE,BOOL *)=
+			(BOOL (WINAPI *)(HANDLE,BOOL *))
+			GetProcAddress(kernel32,"IsWow64Process");
+	if (!iswow64process) {
+		return true;
+	}
+	return (iswow64process(process,wow64)!=FALSE);
+}
+
+static void enableCtrlC(HANDLE child) {
+
+	// Windows sets bit 0x1 of the undocumented ConsoleFlags member of the
+	// child's RTL_USER_PROCESS_PARAMETERS to disable Ctrl-C.
+	// SetConsoleCtrlHandler(NULL,TRUE) sets it, and so do
+	// CREATE_NEW_PROCESS_GROUP and an ssh session.  The child is created
+	// suspended, so that the bit is cleared before it runs.
+	//
+	// The PEB holds a pointer to the parameters at 0x20 (x64) or 0x10
+	// (x86), and ConsoleFlags is at 0x18 (x64) or 0x14 (x86) in them.
+	// These offsets were checked on Windows 7 SP1, x64, WOW64 and native
+	// x86.  Each check that fails leaves the child as it is.
+
+	// get the functions
+	HMODULE	ntdll=GetModuleHandle("ntdll");
+	if (!ntdll) {
+		return;
+	}
+	LONG	(NTAPI *ntqueryinformationprocess)
+			(HANDLE,ULONG,void *,ULONG,ULONG *)=
+		(LONG (NTAPI *)(HANDLE,ULONG,void *,ULONG,ULONG *))
+			GetProcAddress(ntdll,"NtQueryInformationProcess");
+	if (!ntqueryinformationprocess) {
+		return;
+	}
+
+	// the parent and child must have the same bitness
+	BOOL	parentwow64;
+	BOOL	childwow64;
+	if (!isWow64(GetCurrentProcess(),&parentwow64) ||
+		!isWow64(child,&childwow64) ||
+		parentwow64!=childwow64) {
+		return;
+	}
+
+	// get the address of the PEB from ProcessBasicInformation
+	void	*basicinfo[6];
+	if (ntqueryinformationprocess(child,0,basicinfo,
+					sizeof(basicinfo),NULL)!=0) {
+		return;
+	}
+	char	*peb=(char *)basicinfo[1];
+
+	// get the address of the parameters
+	#ifdef _WIN64
+		char	*paramsaddr=peb+0x20;
+	#else
+		char	*paramsaddr=peb+0x10;
+	#endif
+	char	*params=NULL;
+	if (!ReadProcessMemory(child,paramsaddr,
+				&params,sizeof(params),NULL) || !params) {
+		return;
+	}
+
+	// read the start of the parameters
+	struct {
+		ULONG	maximumlength;
+		ULONG	length;
+		ULONG	flags;
+		ULONG	debugflags;
+		HANDLE	consolehandle;
+		ULONG	consoleflags;
+	} header;
+	if (!ReadProcessMemory(child,params,
+				&header,sizeof(header),NULL)) {
+		return;
+	}
+
+	// check the layout
+	if (!(header.flags&1) ||
+		header.length>header.maximumlength ||
+		header.length<sizeof(header) ||
+		(header.consoleflags&~1)) {
+		return;
+	}
+
+	// clear the bit
+	if (header.consoleflags&1) {
+		ULONG	consoleflags=header.consoleflags&~1;
+		WriteProcessMemory(child,
+			params+((char *)&header.consoleflags-(char *)&header),
+			&consoleflags,sizeof(consoleflags),NULL);
+	}
+}
+
+static bool sendCtrlEvent(pid_t processid, DWORD event) {
+
+	// open the target process
+	HANDLE	targetprocess=OpenProcess(PROCESS_CREATE_THREAD|
+						PROCESS_QUERY_INFORMATION|
+						PROCESS_VM_OPERATION|
+						PROCESS_VM_WRITE|
+						PROCESS_VM_READ,
+						FALSE,processid);
+	if (!targetprocess) {
+		error::setErrorNumber(
+			(GetLastError()==ERROR_ACCESS_DENIED)?EPERM:ESRCH);
+		return false;
+	}
+
+	// the sender and target must have the same bitness
+	BOOL	senderwow64;
+	BOOL	targetwow64;
+	if (!isWow64(GetCurrentProcess(),&senderwow64) ||
+		!isWow64(targetprocess,&targetwow64) ||
+		senderwow64!=targetwow64) {
+		CloseHandle(targetprocess);
+		RUDIMENTS_SET_ENOSYS
+		return false;
+	}
+
+	// find CtrlRoutine
+	FARPROC	ctrlroutine=NULL;
+	HMODULE	lib=GetModuleHandle("kernel32");
+	if (lib) {
+		ctrlroutine=GetProcAddress(lib,"CtrlRoutine");
+	}
+	if (!ctrlroutine) {
+		lib=GetModuleHandle("kernelbase");
+		if (lib) {
+			ctrlroutine=GetProcAddress(lib,"CtrlRoutine");
+		}
+	}
+	if (!ctrlroutine) {
+		CloseHandle(targetprocess);
+		RUDIMENTS_SET_ENOSYS
+		return false;
+	}
+
+	// CtrlRoutine runs the console control handlers of the process it
+	// runs in, for the event that it is passed.  kernel32 loads at the
+	// same address in every process of one bitness, so the address is
+	// valid in the target too.  The thread is never waited on, because
+	// it runs the target's handlers, which can block or exit.
+	HANDLE	otherthread=CreateRemoteThread(targetprocess,NULL,0,
+					(LPTHREAD_START_ROUTINE)ctrlroutine,
+					(void *)(size_t)event,0,NULL);
+	if (otherthread) {
+		CloseHandle(otherthread);
+	}
+	CloseHandle(targetprocess);
+	return (otherthread!=NULL);
+}
+#endif
+
 pid_t process::spawn(const char *command,
 				const char * const *args,
 				bool detached) {
@@ -517,11 +678,23 @@ pid_t process::spawn(const char *command,
 		bytestring::zero(&pi,sizeof(pi));
 		bool	success=(CreateProcess(shortcommand,commandline,
 					NULL,NULL,TRUE,
-					(detached)?CREATE_NEW_PROCESS_GROUP:0,
+					((detached)?CREATE_NEW_PROCESS_GROUP:0)|
+					CREATE_SUSPENDED,
 					NULL,NULL,&si,&pi)==TRUE);
 		delete[] shortcommand;
 		delete[] commandline;
 		if (!success) {
+			return -1;
+		}
+
+		// enable Ctrl-C in the child and start it
+		#if defined(_WIN32)
+			enableCtrlC(pi.hProcess);
+		#endif
+		if (ResumeThread(pi.hThread)==(DWORD)-1) {
+			TerminateProcess(pi.hProcess,1);
+			CloseHandle(pi.hThread);
+			CloseHandle(pi.hProcess);
 			return -1;
 		}
 
@@ -703,6 +876,49 @@ bool process::sendSignal(pid_t processid, int32_t signum) {
 		return !result;
 	#elif defined(RUDIMENTS_HAVE_GENERATECONSOLECTRLEVENT)
 
+		switch (signum) {
+			case 0:
+				{
+					// check that the process is running
+					HANDLE	targetprocess=
+						OpenProcess(SYNCHRONIZE,
+								FALSE,
+								processid);
+					if (!targetprocess) {
+						error::setErrorNumber(
+							(GetLastError()==
+							ERROR_ACCESS_DENIED)?
+							EPERM:ESRCH);
+						return false;
+					}
+					bool	running=
+						(WaitForSingleObject(
+							targetprocess,0)==
+							WAIT_TIMEOUT);
+					CloseHandle(targetprocess);
+					if (!running) {
+						error::setErrorNumber(ESRCH);
+					}
+					return running;
+				}
+			case SIGINT:
+				return sendCtrlEvent(processid,CTRL_C_EVENT);
+			case SIGTERM:
+				return sendCtrlEvent(processid,
+							CTRL_BREAK_EVENT);
+			case SIGKILL:
+			case SIGABRT:
+			case SIGFPE:
+			case SIGILL:
+			case SIGSEGV:
+				break;
+			default:
+				// other signals have no windows equivalent
+				// and act like SIGTERM
+				return sendCtrlEvent(processid,
+							CTRL_BREAK_EVENT);
+		}
+
 		// decide what access rights we need
 		DWORD	accessrights=PROCESS_TERMINATE;
 		if (signum!=SIGKILL) {
@@ -729,224 +945,16 @@ bool process::sendSignal(pid_t processid, int32_t signum) {
 		// For SIGABRT, SIGFPE, SIGILL and SIGSEGV we can trigger the
 		// target process' unhandled exception filter by creating a
 		// thread aimed at NULL.
-		if (signum==SIGABRT || signum==SIGFPE ||
-				signum==SIGILL || signum==SIGSEGV) {
-			HANDLE	otherthread=
-				CreateRemoteThread(targetprocess,
-						NULL,0,
-						(LPTHREAD_START_ROUTINE)NULL,
-						NULL,0,NULL);
-			if (otherthread) {
-				CloseHandle(otherthread);
-			}
-			CloseHandle(targetprocess);
-			return otherthread!=NULL;
-		}
-
-		// For SIGINT/SIGTERM, it gets a lot crazier...
-
-		// Yes, the ridiculousness below is the only "reasonable"
-		// way to do this...
-
-		// First... SIGINT is really CTRL-C, but processes created with
-		// the CREATE_NEW_PROCESS_GROUP flag don't respond to CTRL-C.
-		// All processes respond to CTRL-BREAK though, so we need to
-		// use that instead.
-
-		// Ideally for SIGINT/SIGTERM we'd just run
-		// GenerateConsoleCtrlEvent(CTRL_BREAK_EVENT,processid) but that
-		// only works if the calling process is in the same process
-		// group as processid (ie. a parent or child of processid).
-		// 
-		// So, we need to somehow coerce a process or thread in the
-		// target process group to run it for us.  We can create a new
-		// thread in the target process using CreateRemoteThread.
-		// 
-		// Ideally we'd just tell it to run
-		// GenerateConsoleCtrlEvent(CTRL_BREAK_EVENT,0) but
-		// CreateRemoteThread only allows you to pass one argument
-		// to the function that it runs and we need to pass two.
-		//
-		// The only "obvious" way to do this is to do define a chunk
-		// of memory containing the machine code for a function that
-		// runs GenerateConsoleCtrlEvent(CTRL_BREAK_EVENT,0) and copy it
-		// over to the target process.
- 		//
-		// Then we can create a thread over there and aim the thread at
-		// our function.
-
-		// this only works on x86 and x64, so bail right away if
-		// this isn't one of those platforms
-		char	*arch=sys::getOperatingSystemArchitecture();
-		if (!charstring::compare(arch,"Unknown")) {
-			return false;
-		}
-
-		// Get the address of GenerateConsoleCtrlEvent in kernel32.dll.
-		// kernel32.dll is loaded at the same address for all programs,
-		// so the address of this function ought to be the same in
-		// the target process as it is here.
-		HMODULE	kernel32=GetModuleHandle("Kernel32");
-		if (!kernel32) {
-			return false;
-		}
-		FARPROC	funcaddr=GetProcAddress(kernel32,
-						"GenerateConsoleCtrlEvent");
-		if (!funcaddr) {
-			return false;
-		}
-
-		// Define a chunk of memory containing the machine code for
-		// a function that runs GenerateConsoleCtrlEvent with two
-		// parameters (with values of 0).  Eventually this code will
-		// be run in the target process...
-		//
-		// helpful site:
-		// https://defuse.ca/online-x86-assembler.htm
-
-		const byte_t	*updatedmachinecode=NULL;
-		size_t		machinecodesize=0;
-
-		// FIXME: use better method of detecting x86 vs. x64
-		#ifdef _USE_32BIT_TIME_T
-
-			// for x86:
-			const byte_t	machinecode32[]={
-				// load second parameter (0)
-				// (we'll overwrite this in a minute)
-				0x68,			// push (word)
-				0x0,0x0,0x0,0x0,	// 0
-				// load first parameter (1)
-				0x6A,			// push (byte)
-				0x1,			// 1
-				// load the absolute address of the function to
-				// call (for now use 0, we'll overwrite this in
-				// a minute)
-				0xB8,			// mov eax
-				0x0,0x0,0x0,0x0,	// 0
-				// call the function
-				0xFF,0xD0,		// call eax
-				// return 1
-				0xB8,			// mov eax
-				0x1,0x0,0x0,0x0,	// 1
-				// return
-				0xC3			// ret
-			};
-			size_t		machinecode32size=sizeof(machinecode32);
-
-			// copy the code into a buffer and
-			// replace the second parameter and call address
-			byte_t	*updatedmachinecode32=
-				(byte_t *)bytestring::duplicate(
-							machinecode32,
-							machinecode32size);
-
-			uint32_t	*addr=
-				(uint32_t *)(updatedmachinecode32+1);
-			*addr=(uint32_t)processid;
-
-			addr=(uint32_t *)(updatedmachinecode32+8);
-			*addr=(uint32_t)funcaddr;
-
-			updatedmachinecode=updatedmachinecode32;
-			machinecodesize=machinecode32size;
-
-		#else
-
-			// for x64:
-			const byte_t	machinecode64[]={
-				// allocate shadow space of 32 bytes on the
-				// stack and align it to 16 bytes
-				0x48,0x83,0xEC,		// sub rsp
-				0x28,			// 0x28
-				// load second parameter (0)
-				// (we'll overwrite this in a minute)
-				0x48,0xC7,0xC2,		// mov rdx
-				0x00,0x00,0x00,0x00,	// 0
-				// load first parameter (0)
-				0x48,0xC7,0xC1,		// mov rcx
-				0x01,0x00,0x00,0x00,	// 1
-				// load the absolute address of the function to
-				// call (for now use 0, we'll overwrite this in
-				// a minute)
-				0x49,0xBA,		// movabs r10
-				0x00,0x00,0x00,0x00,	// 0
-				0x00,0x00,0x00,0x00,	// 0 (64-bit)
-				// call the function
-				0x41,0xFF,0xD2,		// call r10
-				// return 1
-				0x48,0xC7,0xC0,		// mov rax
-				0x01,0x00,0x00,0x00,	// 1
-				// deallocate the shadow space
-				// and align the stack to 16 bytes
-				0x48,0x83,0xC4,		// add rsp
-				0x28,			// 0x28
-				// return
-				0xC3			// retq
-			};
-			size_t		machinecode64size=sizeof(machinecode64);
-
-			// copy the code into a buffer and
-			// replace the second parameter and call address
-			byte_t	*updatedmachinecode64=
-				(byte_t *)bytestring::duplicate(
-							machinecode64,
-							machinecode64size);
-
-			uint32_t	*addr32=
-				(uint32_t *)(updatedmachinecode64+7);
-			*addr32=(uint32_t)processid;
-
-			uint64_t	*addr64=
-				(uint64_t *)(updatedmachinecode64+20);
-			*addr64=(uint64_t)funcaddr;
-
-			updatedmachinecode=updatedmachinecode64;
-			machinecodesize=machinecode64size;
-		#endif
-
-		// allocate memory in the target process to copy the
-		// machine code into
-		void	*codetorun=VirtualAllocEx(targetprocess,
-						NULL,machinecodesize,
-						MEM_COMMIT,
-						PAGE_EXECUTE_READWRITE);
-		if (!codetorun) {
-			CloseHandle(targetprocess);
-			return false;
-		}
-
-		// copy the machine code over to the target process
-		if (!WriteProcessMemory(targetprocess,
-						codetorun,
-						updatedmachinecode,
-						machinecodesize,
-						NULL)) {
-			CloseHandle(targetprocess);
-			return false;
-		}
-
-		// create a thread in the target process and aim it at
-		// the machine code we passed over there
 		HANDLE	otherthread=
 			CreateRemoteThread(targetprocess,
 					NULL,0,
-					(LPTHREAD_START_ROUTINE)codetorun,
+					(LPTHREAD_START_ROUTINE)NULL,
 					NULL,0,NULL);
-		if (!otherthread) {
-			CloseHandle(targetprocess);
-			return false;
+		if (otherthread) {
+			CloseHandle(otherthread);
 		}
-
-		// wait for the thread to finish running
-		WaitForSingleObject(otherthread,INFINITE);
-
-		// clean up
-		VirtualFreeEx(targetprocess,codetorun,0,MEM_RELEASE);
-		CloseHandle(otherthread);
 		CloseHandle(targetprocess);
-		
-		return true;
+		return otherthread!=NULL;
 	#else
 		RUDIMENTS_SET_ENOSYS
 		return false;
@@ -958,13 +966,17 @@ bool process::raiseSignal(int32_t signum) {
 		switch (signum) {
 			case SIGINT:
 			case SIGTERM:
-				// SIGINT is really CTRL-C, but processes
-				// created with the CREATE_NEW_PROCESS_GROUP
-				// flag don't respond to CTRL-C.  All processes
-				// respond to CTRL-BREAK though, so we need to
-				// use that instead.
+				// SIGINT is Ctrl-C and SIGTERM is Ctrl-Break.
+				// Ctrl-C reaches no handler while it is
+				// disabled, so enable it first.
+				if (signum==SIGINT) {
+					SetConsoleCtrlHandler(
+						(PHANDLER_ROUTINE)NULL,FALSE);
+				}
 				if (GenerateConsoleCtrlEvent(
-						CTRL_BREAK_EVENT,0)) {
+						(signum==SIGINT)?
+						CTRL_C_EVENT:CTRL_BREAK_EVENT,
+						0)) {
 					return true;
 				}
 			case SIGKILL:

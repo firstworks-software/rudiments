@@ -44,8 +44,11 @@ class signalhandlerprivate {
 			struct sigaction	_handlerstruct;
 		#endif
 		#if defined(RUDIMENTS_HAVE_SETCONSOLECTRLHANDLER)
-			static void	(*_ctrlhandler)(int32_t);
+			static void	(*_ctrlhandler[NSIG])(int32_t);
+			static bool	_ctrlblocked[NSIG];
+			static bool	_ctrlinstalled;
 			static BOOL WINAPI	_ctrlHandler(DWORD ctrltype);
+			static bool	_installCtrlHandler();
 			static HANDLE 	_timer;
 			static void	(*_alarmhandler)(int32_t);
 			static LONG	_alarmblocked;
@@ -402,22 +405,18 @@ bool signalmanager::ignoreSignals(signalset *sset) {
 					sset->getSignalIsInSet(SIGSEGV)!=0;
 		#endif
 		bool	result=true;
-		for (listnode< int32_t > *node=
-				sset->pvt->_siglist.getFirst();
-				node; node=node->getNext()) {
-
-			switch (node->getValue()) {
-			#if defined(RUDIMENTS_HAVE_SETCONSOLECTRLHANDLER)
-				case SIGINT:
-				case SIGTERM:
-					result=(result &&
-						SetConsoleCtrlHandler(
-							(PHANDLER_ROUTINE)NULL,
-							TRUE)==TRUE);
-					break;
-			#endif
+		#if defined(RUDIMENTS_HAVE_SETCONSOLECTRLHANDLER)
+			// block or unblock Ctrl-C and Ctrl-Break
+			signalhandlerprivate::_ctrlblocked[SIGINT]=
+					sset->getSignalIsInSet(SIGINT)!=0;
+			signalhandlerprivate::_ctrlblocked[SIGTERM]=
+					sset->getSignalIsInSet(SIGTERM)!=0;
+			if (signalhandlerprivate::_ctrlblocked[SIGINT] ||
+				signalhandlerprivate::_ctrlblocked[SIGTERM]) {
+				result=signalhandlerprivate::
+						_installCtrlHandler();
 			}
-		}
+		#endif
 		return result;
 	#elif defined(RUDIMENTS_HAVE_SIGACTION)
 		int32_t	result;
@@ -533,29 +532,49 @@ bool signalhandler::handleSignal(int32_t signum) {
 }
 
 #if defined(RUDIMENTS_HAVE_SETCONSOLECTRLHANDLER)
-void	(*signalhandlerprivate::_ctrlhandler)(int32_t)=NULL;
+void	(*signalhandlerprivate::_ctrlhandler[NSIG])(int32_t)={NULL};
+bool	signalhandlerprivate::_ctrlblocked[NSIG]={false};
+bool	signalhandlerprivate::_ctrlinstalled=false;
+
 BOOL WINAPI signalhandlerprivate::_ctrlHandler(DWORD ctrltype) {
-	void	(*handler)(int32_t)=_ctrlhandler;
+
+	// Ctrl-C is SIGINT and Ctrl-Break is SIGTERM
+	int32_t	sig=0;
 	switch (ctrltype) {
 		case CTRL_C_EVENT:
+			sig=SIGINT;
+			break;
 		case CTRL_BREAK_EVENT:
-			// ignore the signal
-			if (handler==(void(*)(int32_t))SIG_IGN) {
-				break;
-			}
-			// With no handler, return FALSE, so that Windows ends
-			// the process as it does when no handler is set.
-			if (!handler || handler==(void(*)(int32_t))SIG_DFL) {
-				return FALSE;
-			}
-			handler(SIGINT);
+			sig=SIGTERM;
 			break;
 		case CTRL_CLOSE_EVENT:
 		case CTRL_LOGOFF_EVENT:
 		case CTRL_SHUTDOWN_EVENT:
-			break;
+		default:
+			return TRUE;
 	}
+
+	// ignore the signal
+	void	(*handler)(int32_t)=_ctrlhandler[sig];
+	if (_ctrlblocked[sig] || handler==(void(*)(int32_t))SIG_IGN) {
+		return TRUE;
+	}
+
+	// With no handler, return FALSE, so that Windows ends the process as
+	// it does when no handler is set.
+	if (!handler || handler==(void(*)(int32_t))SIG_DFL) {
+		return FALSE;
+	}
+
+	handler(sig);
 	return TRUE;
+}
+
+bool signalhandlerprivate::_installCtrlHandler() {
+	if (!_ctrlinstalled) {
+		_ctrlinstalled=(SetConsoleCtrlHandler(_ctrlHandler,TRUE)==TRUE);
+	}
+	return _ctrlinstalled;
 }
 #endif
 
@@ -639,15 +658,27 @@ bool signalhandler::handleSignal(int32_t signum, signalhandler *oldhandler) {
 			case SIGINT:
 			case SIGTERM:
 				// copy handler, return previous
-				prev=signalhandlerprivate::_ctrlhandler;
-				signalhandlerprivate::_ctrlhandler=
+				prev=signalhandlerprivate::
+						_ctrlhandler[signum];
+				signalhandlerprivate::_ctrlhandler[signum]=
 						pvt->_handler;
 				if (oldhandler) {
 					oldhandler->pvt->_handler=prev;
 				}
-				return SetConsoleCtrlHandler(
-					signalhandlerprivate::_ctrlHandler,
-					TRUE)==TRUE;
+
+				// A new process group, or an ssh session,
+				// starts with Ctrl-C disabled, and then
+				// Ctrl-C reaches no handler and does not end
+				// the process.  Enable it, unless SIGINT is
+				// ignored.
+				if (signum==SIGINT && pvt->_handler!=
+						(void(*)(int32_t))SIG_IGN) {
+					SetConsoleCtrlHandler(
+						(PHANDLER_ROUTINE)NULL,FALSE);
+				}
+
+				return signalhandlerprivate::
+						_installCtrlHandler();
 			#endif
 			#if defined(RUDIMENTS_HAVE_SETUNHANDLEDEXCEPTIONFILTER)
 			case SIGABRT:

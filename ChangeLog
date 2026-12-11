@@ -458,6 +458,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   crash handler on Windows
 - fixed the Windows crash signals to each get their own handler and signal;
   a SIGABRT handler runs on an uncaught throw only, as abort() exits with 3
+- fixed SIGINT and SIGTERM on Windows to have separate handlers, and
+  process::sendSignal() and raiseSignal() to send Ctrl-C and Ctrl-Break
 - fixed a Windows crash on read, write, seek, duplicate and truncate of a file that is not open
 - fixed templateengine file parser matching on Windows paths with backslashes
   and on paths with regular expression characters

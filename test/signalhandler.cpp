@@ -22,17 +22,27 @@
 // the exit code of a child that no signal ended
 #define NOSIGNAL	99
 
+// send signal 0 to the child, which only checks that it runs
+#define SIGNAL0		-1
+
 #ifdef _WIN32
-	// exit codes of a process that Ctrl-Break or a crash ends
+	// exit codes of a process that Ctrl-C, Ctrl-Break or a crash ends
 	#define CTRLCEXIT	((int32_t)0xC000013A)
 	#define SEGVEXIT	((int32_t)0xC0000005)
 	#define FPEEXIT		((int32_t)0xC0000094)
 	#define ILLEXIT		((int32_t)0xC000001D)
 #endif
 
-volatile bool	gotsigint=false;
-void handleSigint(int32_t sig) {
-	gotsigint=true;
+// the signal that the handler got
+volatile int32_t	gotsig=0;
+void recordSignal(int32_t sig) {
+	gotsig=sig;
+}
+
+// the signal that a handler that should not run got
+volatile int32_t	gotother=0;
+void recordOtherSignal(int32_t sig) {
+	gotother=sig;
 }
 
 void handleCrashSignal(int32_t sig) {
@@ -60,15 +70,19 @@ bool waitForReady() {
 	return false;
 }
 
-bool runChild(const char *cmd, const char *mode,
-			bool sendsigint, int32_t killedby, int32_t exitstatus) {
+bool runChild(const char *cmd,
+			const char *mode,
+			int32_t sig,
+			bool detached,
+			int32_t killedby,
+			int32_t exitstatus) {
 
 	file::remove(READYFILE);
 
-	// The child is started detached, so that on Windows it leads its
-	// own process group, and Ctrl-Break reaches it and no other process.
+	// Send the signal to the child alone, never raise it, which on
+	// Windows reaches every process on the console.
 	const char	*args[]={"signalhandler",mode,NULL};
-	childpid=process::spawn(cmd,args,true);
+	childpid=process::spawn(cmd,args,detached);
 	if (childpid==-1) {
 		return false;
 	}
@@ -77,11 +91,12 @@ bool runChild(const char *cmd, const char *mode,
 	// handler in the child fails the test rather than hanging it.
 	signalmanager::alarm(60);
 
-	// send Ctrl-C (Ctrl-Break on Windows)
+	// send the signal
 	bool	sent=true;
-	if (sendsigint) {
+	if (sig) {
 		sent=(waitForReady() &&
-			process::sendSignal(childpid,SIGINT));
+			process::sendSignal(childpid,
+					(sig==SIGNAL0)?0:sig));
 		if (!sent) {
 			process::sendSignal(childpid,SIGKILL);
 		}
@@ -106,9 +121,14 @@ bool runChild(const char *cmd, const char *mode,
 		return false;
 	}
 
+	// signal 0 finds no process that has ended
+	if (sig==SIGNAL0 && process::sendSignal(childpid,0)) {
+		return false;
+	}
+
 	// check how the child ended
 	#ifdef _WIN32
-		if (killedby==SIGINT) {
+		if (killedby==SIGINT || killedby==SIGTERM) {
 			return (status==CTRLCEXIT);
 		}
 		if (killedby==SIGSEGV) {
@@ -134,8 +154,14 @@ void createReadyFile() {
 	file::createFile(READYFILE,permissions::parsePermString("rw-------"));
 }
 
-void waitForSigint() {
-	for (uint16_t i=0; i<10 && !gotsigint; i++) {
+void waitForSignal() {
+	for (uint16_t i=0; i<10 && !gotsig; i++) {
+		snooze::macrosnooze(1);
+	}
+}
+
+void waitForShutDownFlag() {
+	for (uint16_t i=0; i<10 && !process::getShutDownFlag(); i++) {
 		snooze::macrosnooze(1);
 	}
 }
@@ -217,6 +243,111 @@ void fault(int32_t sig) {
 	#endif
 }
 
+// The child of a ctrlc-* or ctrlbreak-* mode.  Ctrl-C is SIGINT and
+// Ctrl-Break is SIGTERM.  Returns the exit code, which is 0 when the
+// signal had the effect that the mode expects, and a mode that expects
+// the signal to end the process returns NOSIGNAL if it did not.
+int32_t ctrlMode(const char *mode) {
+
+	// the signal that the parent sends, and the other one
+	bool		ctrlc=!charstring::compare(mode,"ctrlc-",6);
+	int32_t		sig=(ctrlc)?SIGINT:SIGTERM;
+	int32_t		other=(ctrlc)?SIGTERM:SIGINT;
+	const char	*what=mode+((ctrlc)?6:10);
+
+	// keep the handlers alive, as a program that sets them does
+	signalhandler	hndlr;
+	signalhandler	otherhndlr;
+	void		(*dfl)(int32_t)=(void(*)(int32_t))SIG_DFL;
+	void		(*ign)(int32_t)=(void(*)(int32_t))SIG_IGN;
+
+	if (!charstring::compare(what,"none")) {
+
+		// the signal should end this process
+
+	} else if (!charstring::compare(what,"default")) {
+
+		// the signal should end this process
+		hndlr.setHandler(dfl);
+		hndlr.handleSignal(sig);
+
+	} else if (!charstring::compare(what,"ignore")) {
+
+		// ignore the signal
+		hndlr.setHandler(ign);
+		hndlr.handleSignal(sig);
+		createReadyFile();
+		snooze::macrosnooze(3);
+		return 0;
+
+	} else if (!charstring::compare(what,"handler")) {
+
+		// handle the signal
+		hndlr.setHandler(recordSignal);
+		hndlr.handleSignal(sig);
+		createReadyFile();
+		waitForSignal();
+		return (gotsig==sig)?0:NOSIGNAL;
+
+	} else if (!charstring::compare(what,"deleted")) {
+
+		// handle the signal with a deleted handler
+		setDeletedHandler(recordSignal,sig);
+		createReadyFile();
+		waitForSignal();
+		return (gotsig==sig)?0:NOSIGNAL;
+
+	} else if (!charstring::compare(what,"both")) {
+
+		// only the handler of the signal should run
+		hndlr.setHandler((ctrlc)?recordSignal:recordOtherSignal);
+		hndlr.handleSignal(SIGINT);
+		otherhndlr.setHandler((ctrlc)?recordOtherSignal:recordSignal);
+		otherhndlr.handleSignal(SIGTERM);
+		createReadyFile();
+		waitForSignal();
+		return (gotsig==sig && !gotother)?0:NOSIGNAL;
+
+	} else if (!charstring::compare(what,"ignoreother")) {
+
+		// the signal should end this process
+		hndlr.setHandler(ign);
+		hndlr.handleSignal(other);
+
+	} else if (!charstring::compare(what,"handlerother")) {
+
+		// the signal should end this process, and not run the handler
+		hndlr.setHandler(recordSignal);
+		hndlr.handleSignal(other);
+
+	} else if (!charstring::compare(what,"ignoresigs")) {
+
+		// ignore the signal
+		ignoreOnly(sig);
+		createReadyFile();
+		snooze::macrosnooze(3);
+		return 0;
+
+	} else if (!charstring::compare(what,"ignoresigsother")) {
+
+		// the signal should end this process
+		ignoreOnly(other);
+
+	} else if (!charstring::compare(what,"shutdownflag")) {
+
+		// the signal should set the shut down flag
+		process::setShutDownFlagOnShutDown();
+		createReadyFile();
+		waitForShutDownFlag();
+		return (process::getShutDownFlag())?0:NOSIGNAL;
+	}
+
+	// wait for the signal to end this process
+	createReadyFile();
+	snooze::macrosnooze(10);
+	return NOSIGNAL;
+}
+
 int main(int argc, const char **argv) {
 
 	if (argc==1) {
@@ -233,12 +364,13 @@ int main(int argc, const char **argv) {
 		delete[] pwd;
 
 		#ifndef _WIN32
-			// A shell can start this program with SIGINT ignored,
-			// and the child would inherit that.
+			// A shell can start this program with SIGINT or
+			// SIGTERM ignored, and the child would inherit that.
 			signalhandler	defaulthandler;
 			defaulthandler.setHandler(
 					(void(*)(int32_t))SIG_DFL);
 			defaulthandler.handleSignal(SIGINT);
+			defaulthandler.handleSignal(SIGTERM);
 		#endif
 
 		// bound each child
@@ -249,77 +381,140 @@ int main(int argc, const char **argv) {
 		stdoutput.printf("Ctrl-C...\n");
 		test("no handler",
 			runChild(cmd.getString(),"ctrlc-none",
-						true,SIGINT,0));
+						SIGINT,true,SIGINT,0));
+		test("no handler, not detached",
+			runChild(cmd.getString(),"ctrlc-none",
+						SIGINT,false,SIGINT,0));
 		test("SIG_DFL handler",
 			runChild(cmd.getString(),"ctrlc-default",
-						true,SIGINT,0));
+						SIGINT,true,SIGINT,0));
 		test("SIG_IGN handler",
 			runChild(cmd.getString(),"ctrlc-ignore",
-						true,0,0));
+						SIGINT,true,0,0));
 		test("handler",
 			runChild(cmd.getString(),"ctrlc-handler",
-						true,0,0));
+						SIGINT,true,0,0));
 		test("deleted handler",
 			runChild(cmd.getString(),"ctrlc-deleted",
-						true,0,0));
+						SIGINT,true,0,0));
+		test("SIG_IGN handler for SIGTERM only",
+			runChild(cmd.getString(),"ctrlc-ignoreother",
+						SIGINT,true,SIGINT,0));
+		test("handler for SIGTERM only",
+			runChild(cmd.getString(),"ctrlc-handlerother",
+						SIGINT,true,SIGINT,0));
+		test("handlers for SIGINT and SIGTERM",
+			runChild(cmd.getString(),"ctrlc-both",
+						SIGINT,true,0,0));
+		test("SIGTERM ignored",
+			runChild(cmd.getString(),"ctrlc-ignoresigsother",
+						SIGINT,true,SIGINT,0));
+		test("SIGINT ignored",
+			runChild(cmd.getString(),"ctrlc-ignoresigs",
+						SIGINT,true,0,0));
+		test("shut down flag",
+			runChild(cmd.getString(),"ctrlc-shutdownflag",
+						SIGINT,true,0,0));
+		stdoutput.printf("\n");
+
+		stdoutput.printf("Ctrl-Break...\n");
+		test("no handler",
+			runChild(cmd.getString(),"ctrlbreak-none",
+						SIGTERM,true,SIGTERM,0));
+		test("no handler, not detached",
+			runChild(cmd.getString(),"ctrlbreak-none",
+						SIGTERM,false,SIGTERM,0));
+		test("SIG_DFL handler",
+			runChild(cmd.getString(),"ctrlbreak-default",
+						SIGTERM,true,SIGTERM,0));
+		test("SIG_IGN handler",
+			runChild(cmd.getString(),"ctrlbreak-ignore",
+						SIGTERM,true,0,0));
+		test("handler",
+			runChild(cmd.getString(),"ctrlbreak-handler",
+						SIGTERM,true,0,0));
+		test("handlers for SIGINT and SIGTERM",
+			runChild(cmd.getString(),"ctrlbreak-both",
+						SIGTERM,true,0,0));
+		test("SIG_IGN handler for SIGINT only",
+			runChild(cmd.getString(),"ctrlbreak-ignoreother",
+						SIGTERM,true,SIGTERM,0));
+		test("handler for SIGINT only",
+			runChild(cmd.getString(),"ctrlbreak-handlerother",
+						SIGTERM,true,SIGTERM,0));
+		test("SIGINT ignored",
+			runChild(cmd.getString(),"ctrlbreak-ignoresigsother",
+						SIGTERM,true,SIGTERM,0));
+		test("SIGTERM ignored",
+			runChild(cmd.getString(),"ctrlbreak-ignoresigs",
+						SIGTERM,true,0,0));
+		test("shut down flag",
+			runChild(cmd.getString(),"ctrlbreak-shutdownflag",
+						SIGTERM,true,0,0));
+		stdoutput.printf("\n");
+
+		stdoutput.printf("signal 0...\n");
+		test("process runs, then is gone",
+			runChild(cmd.getString(),"signal0",
+						SIGNAL0,true,0,0));
 		stdoutput.printf("\n");
 
 		stdoutput.printf("crash...\n");
 		test("handler",
 			runChild(cmd.getString(),"crash-handler",
-						false,0,SIGSEGV));
+						0,true,0,SIGSEGV));
 		test("deleted handler",
 			runChild(cmd.getString(),"crash-deleted",
-						false,0,SIGSEGV));
+						0,true,0,SIGSEGV));
 		test("handler with SIGINT ignored",
 			runChild(cmd.getString(),"crash-ignoresignals",
-						false,0,SIGSEGV));
+						0,true,0,SIGSEGV));
 		test("handlers for all, SIGSEGV",
 			runChild(cmd.getString(),"crash-all-segv",
-						false,0,SIGSEGV));
+						0,true,0,SIGSEGV));
 		test("handlers for all, SIGFPE",
 			runChild(cmd.getString(),"crash-all-fpe",
-						false,0,SIGFPE));
+						0,true,0,SIGFPE));
 		test("handlers for all, SIGILL",
 			runChild(cmd.getString(),"crash-all-ill",
-						false,0,SIGILL));
+						0,true,0,SIGILL));
 		test("handlers for all, SIGABRT",
 			runChild(cmd.getString(),"crash-all-abrt",
-						false,0,SIGABRT));
+						0,true,0,SIGABRT));
 		test("handler for SIGSEGV, others SIG_DFL",
 			runChild(cmd.getString(),"crash-others-default-segv",
-						false,0,SIGSEGV));
+						0,true,0,SIGSEGV));
 		test("handler for SIGFPE, others SIG_DFL",
 			runChild(cmd.getString(),"crash-others-default-fpe",
-						false,0,SIGFPE));
+						0,true,0,SIGFPE));
 		test("handler for SIGILL, others SIG_DFL",
 			runChild(cmd.getString(),"crash-others-default-ill",
-						false,0,SIGILL));
+						0,true,0,SIGILL));
 		test("handler for SIGABRT, others SIG_DFL",
 			runChild(cmd.getString(),"crash-others-default-abrt",
-						false,0,SIGABRT));
+						0,true,0,SIGABRT));
 		test("SIG_DFL for SIGFPE, handler for SIGSEGV",
 			runChild(cmd.getString(),"crash-fpe-default",
-						false,SIGFPE,0));
+						0,true,SIGFPE,0));
 		test("SIG_IGN for SIGFPE, handler for SIGSEGV",
 			runChild(cmd.getString(),"crash-fpe-ignore",
-						false,0,SIGSEGV));
+						0,true,0,SIGSEGV));
 		test("SIGFPE ignored, SIGSEGV handler",
 			runChild(cmd.getString(),"crash-ignoresignals-other",
-						false,0,SIGSEGV));
+						0,true,0,SIGSEGV));
 		test("SIGSEGV ignored then SIGINT ignored",
 			runChild(cmd.getString(),"crash-ignoresignals-replaced",
-						false,0,SIGSEGV));
+						0,true,0,SIGSEGV));
 		#ifdef _WIN32
 		test("SIG_DFL handler",
 			runChild(cmd.getString(),"crash-default",
-						false,SIGSEGV,0));
+						0,true,SIGSEGV,0));
 		test("SIG_IGN handler",
 			runChild(cmd.getString(),"crash-ignore",
-						false,SIGSEGV,0));
+						0,true,SIGSEGV,0));
 		test("SIGFPE ignored, SIGFPE fault",
 			runChild(cmd.getString(),"crash-ignoresignals-same",
-						false,SIGFPE,0));
+						0,true,SIGFPE,0));
 		#endif
 
 		stdoutput.printf("\n");
@@ -328,48 +523,17 @@ int main(int argc, const char **argv) {
 
 	const char	*mode=argv[1];
 
-	if (!charstring::compare(mode,"ctrlc-none")) {
+	if (!charstring::compare(mode,"ctrlc-",6) ||
+		!charstring::compare(mode,"ctrlbreak-",10)) {
 
-		// Ctrl-C should end this process
-		createReadyFile();
-		snooze::macrosnooze(10);
+		return ctrlMode(mode);
 
-	} else if (!charstring::compare(mode,"ctrlc-default")) {
+	} else if (!charstring::compare(mode,"signal0")) {
 
-		// Ctrl-C should end this process
-		signalhandler	defaulthandler;
-		defaulthandler.setHandler((void(*)(int32_t))SIG_DFL);
-		defaulthandler.handleSignal(SIGINT);
-		createReadyFile();
-		snooze::macrosnooze(10);
-
-	} else if (!charstring::compare(mode,"ctrlc-ignore")) {
-
-		// ignore Ctrl-C
-		signalhandler	ignorehandler;
-		ignorehandler.setHandler((void(*)(int32_t))SIG_IGN);
-		ignorehandler.handleSignal(SIGINT);
+		// signal 0 should not hurt this process
 		createReadyFile();
 		snooze::macrosnooze(3);
 		return 0;
-
-	} else if (!charstring::compare(mode,"ctrlc-handler")) {
-
-		// handle Ctrl-C
-		signalhandler	inthandler;
-		inthandler.setHandler(handleSigint);
-		inthandler.handleSignal(SIGINT);
-		createReadyFile();
-		waitForSigint();
-		return (gotsigint)?0:NOSIGNAL;
-
-	} else if (!charstring::compare(mode,"ctrlc-deleted")) {
-
-		// handle Ctrl-C with a deleted handler
-		setDeletedHandler(handleSigint,SIGINT);
-		createReadyFile();
-		waitForSigint();
-		return (gotsigint)?0:NOSIGNAL;
 
 	} else if (!charstring::compare(mode,"crash-handler")) {
 

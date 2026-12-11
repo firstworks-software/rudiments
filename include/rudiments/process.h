@@ -216,6 +216,17 @@ class RUDIMENTS_DLLSPEC process {
 		static void	exitImmediately(int32_t status);
 
 		/** Send signal "signum" to process "processid".
+		 *
+		 *  On Windows, SIGINT sends Ctrl-C and SIGTERM sends
+		 *  Ctrl-Break.  Other signals, except SIGKILL and
+		 *  the crash signals, act like SIGTERM.  A process
+		 *  with Ctrl-C disabled does not get SIGINT.  A
+		 *  process that spawn() started normally gets it,
+		 *  because spawn() clears the Ctrl-C disable bit when
+		 *  it can.  Signal 0 checks that the process is
+		 *  running.  For SIGINT and SIGTERM, the sender and
+		 *  the target must have the same bitness.
+		 *
 		 *  Returns true on success and false on failure. */
 		static	bool	sendSignal(pid_t processid, int32_t signum);
 
