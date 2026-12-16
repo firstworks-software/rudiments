@@ -416,6 +416,18 @@ file::~file() {
 	delete tmppvt;
 }
 
+bool file::close() {
+	bool	result=filedescriptor::close();
+	#ifdef RUDIMENTS_HAVE_LOCKFILEEX
+		// the closed handle's locks are gone
+		if (getFileDescriptor()==-1) {
+			pvt->_ownlocks.handle=NULL;
+			pvt->_ownlocks.count=0;
+		}
+	#endif
+	return result;
+}
+
 bool file::create(const char *name, mode_t perms) {
 	return open(name,O_CREAT|O_TRUNC|O_RDWR|O_BINARY,perms);
 }

@@ -62,6 +62,15 @@ class RUDIMENTS_DLLSPEC file : public filedescriptor {
 		/** Deletes this instance of the file class. */
 		virtual ~file();
 
+		/** Closes the file, as filedescriptor::close() does, and on
+		 *  Windows also forgets the locks that this object holds, so
+		 *  they are not mistaken for locks on a later file that gets
+		 *  the same handle.  A call to filedescriptor::close() that is
+		 *  qualified with the base class name does not forget them.
+		 *
+		 *  Returns true on success and false on failure. */
+		virtual bool	close();
+
 		/** Opens the file "name" using "flags".
 		 *
 		 *  "flags" may contain one more more of the following flags,

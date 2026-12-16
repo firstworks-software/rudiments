@@ -5255,6 +5255,42 @@ static void ownLockTests() {
 	test("unlock",fl.unlockRegion(0,10));
 	test("close other",ofl.close());
 	test("close",fl.close());
+
+	// close forgets the object's own locks, so a new file that gets the
+	// closed file's handle is not taken to hold them
+	const char	*reusefile="testfilereuse.txt";
+	file::remove(reusefile);
+	file	rfl;
+	test("create",rfl.create(reusefile,
+				permissions::parsePermString("rw-rw----")));
+	test("write",rfl.write(data,sizeof(data))==(ssize_t)sizeof(data));
+	test("close",rfl.close());
+	test("open",fl.open(seekfile,O_RDWR));
+	test("lock before close",fl.tryLockRegion(F_WRLCK,0,10));
+	void	*h1=filedescriptor::getHandleFromFileDescriptor(
+						fl.getFileDescriptor());
+	test("close",fl.close());
+	file	tmp;
+	test("open scratch",tmp.open(reusefile,O_RDWR));
+	if (filedescriptor::getHandleFromFileDescriptor(
+					tmp.getFileDescriptor())==h1) {
+		int32_t	fd2=tmp.getFileDescriptor();
+		tmp.setFileDescriptor(-1);
+		fl.setFileDescriptor(fd2);
+		test("open other",ofl.open(reusefile,O_RDWR));
+		test("other write lock",ofl.tryLockRegion(F_WRLCK,0,10));
+		test("check of other's lock after close",
+			!fl.checkLockRegion(F_RDLCK,0,10,&conftype,
+					&confwhence,&confstart,&conflen) &&
+			conftype==F_WRLCK);
+		test("other unlock",ofl.unlockRegion(0,10));
+		test("close other",ofl.close());
+		test("close",fl.close());
+	} else {
+		stdoutput.printf("handle not reused, skipped\n");
+		test("close",tmp.close());
+	}
+	file::remove(reusefile);
 	file::remove(seekfile);
 	stdoutput.printf("\n");
 

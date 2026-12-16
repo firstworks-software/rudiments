@@ -175,6 +175,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - removed configure tests for fdopen, vdprintf, CreateNamedPipe, and the FILE descriptor member
 
 ### Fixed
+- fixed a closed file keeping its own locks on Windows: file now overrides
+  the virtual close() to forget them, so a later file that gets the same
+  handle is not taken to hold them; this adds the exported symbol
+  file::close to the public header, with no layout change (the vtable
+  slot is reused)
 - fixed urlhttprequest getApplication() and getModule() joining directories
   with a backslash on Windows, they use a slash now
 - fixed two bugs in the bytestring fallbacks used on platforms whose
