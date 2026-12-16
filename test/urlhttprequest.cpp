@@ -8,6 +8,7 @@
 #include <rudiments/file.h>
 #include <rudiments/stdio.h>
 #include <rudiments/signalclasses.h>
+#include <rudiments/process.h>
 #include <stdlib.h>
 #include <time.h>
 #ifdef _WIN32
@@ -27,11 +28,14 @@
 
 #ifdef _WIN32
 	#define CGI "cgi.cgi.exe"
+	// The Windows timeout command is a different program, so this program
+	// bounds each cgi.cgi run instead.
+	#define TIMEOUT "urlhttprequest.exe -timeout 30 "
 #else
 	#define CGI "./cgi.cgi"
 #endif
 
-// prefix for each cgi.cgi run, empty if there's no timeout command
+// prefix that bounds each cgi.cgi run
 static const char	*timeoutcmd="";
 
 struct cgirun {
@@ -76,8 +80,9 @@ static void runCgi(const char *method,
 			append("\"&& ");
 	cmd.append("set \"QUERY_STRING=")->
 			append((querystring)?querystring:"")->append("\"&& ");
-	cmd.append("( " CGI " > " OUTFILE " && urlhttprequest.exe -cat > " REST
-						" ) < " BODY " 2> nul");
+	cmd.append("( " TIMEOUT CGI " > " OUTFILE
+				" && urlhttprequest.exe -cat > " REST
+				" ) < " BODY " 2> nul");
 #else
 	cmd.append("( env -i PATH=\"$PATH\" SCRIPT_NAME=/cgi.cgi "
 			"DOCUMENT_ROOT=. SERVER_NAME=localhost");
@@ -141,7 +146,7 @@ static void runCgiAccessCheck(const char *pathinfo,
 			append((remoteaddr)?remoteaddr:"")->append("\"&& ");
 	cmd.append("set \"HTTP_REFERER=")->
 			append((referer)?referer:"")->append("\"&& ");
-	cmd.append(CGI " > " OUTFILE " < nul 2> nul");
+	cmd.append(TIMEOUT CGI " > " OUTFILE " < nul 2> nul");
 #else
 	cmd.append("env -i PATH=\"$PATH\" SCRIPT_NAME=/skinvars/cgi.cgi "
 			"DOCUMENT_ROOT=. SERVER_NAME=localhost");
@@ -329,7 +334,7 @@ static bool runCgiHeapCheck(const char *pathinfo,
 			"set \"REMOTE_ADDR=\"&& "
 			"set \"HTTP_REFERER=\"&& ");
 	cmd.append("set \"PATH_INFO=")->append(pathinfo)->append("\"&& ");
-	cmd.append(CGI " > " OUTFILE " < nul 2> nul");
+	cmd.append(TIMEOUT CGI " > " OUTFILE " < nul 2> nul");
 
 	// run it
 	time_t	start=time(NULL);
@@ -358,11 +363,40 @@ static bool runCgiHeapCheck(const char *pathinfo,
 	return true;
 }
 
-static void alarmHandler(int32_t signum) {
-	stdoutput.printf("\ttimed out\n");
-	process::exit(1);
-}
 #endif
+
+static pid_t	childpid=-1;
+static bool	timedout=false;
+
+static void timeoutHandler(int32_t signum) {
+	timedout=true;
+	process::sendSignal(childpid,SIGKILL);
+}
+
+// Runs the command in "args" and kills it after "seconds".  Returns 124 if it
+// timed out, 127 if the spawn failed, 125 if the wait failed, or else its exit
+// status.
+static int runWithTimeout(uint32_t seconds, const char * const *args) {
+
+	// start the command
+	childpid=process::spawn(args[0],args,false);
+	if (childpid==-1) {
+		return 127;
+	}
+
+	// wait for it, killing it if the alarm comes first
+	signalhandler	timeouthandler;
+	timeouthandler.setHandler(timeoutHandler);
+	timeouthandler.handleSignal(SIGALRM);
+	signalmanager::alarm(seconds);
+	int32_t	status=-1;
+	bool	waited=process::wait(childpid,&status);
+	signalmanager::alarm(0);
+	if (timedout) {
+		return 124;
+	}
+	return (waited)?status:125;
+}
 
 int main(int argc, const char **argv) {
 
@@ -380,25 +414,24 @@ int main(int argc, const char **argv) {
 	}
 #endif
 
+	// run a command with a time limit, for the cgi.cgi runs
+	if (argc>3 && !charstring::compare(argv[1],"-timeout")) {
+		return runWithTimeout(
+				charstring::convertToUnsignedInteger(argv[2]),
+				argv+3);
+	}
+
 	header("urlhttprequest");
 
-#ifdef _WIN32
-	// The Windows timeout command is a different program.  An alarm bounds
-	// the whole test instead, so a hung cgi.cgi fails it.  The handler
-	// prints why the test stopped.
-	stdoutput.printf("\tno timeout command, using an alarm\n");
-	signalhandler	alarmhandler;
-	alarmhandler.setHandler(alarmHandler);
-	alarmhandler.handleSignal(SIGALRM);
-	signalmanager::alarm(600);
-#else
-	// Some older systems have no timeout command.  There, an alarm
-	// bounds the whole test, so a hung cgi.cgi fails it instead.
+#ifndef _WIN32
+	// Some older systems have no timeout command.  There, this program
+	// bounds each cgi.cgi run instead.
 	if (!system("timeout 5 true > /dev/null 2>&1")) {
 		timeoutcmd=" timeout 30";
 	} else {
-		stdoutput.printf("\tno timeout command, using an alarm\n");
-		signalmanager::alarm(600);
+		stdoutput.printf("\tno timeout command, "
+					"using urlhttprequest -timeout\n");
+		timeoutcmd=" ./urlhttprequest -timeout 30";
 	}
 #endif
 
