@@ -520,6 +520,39 @@ do
 		LARGEFILECPPFLAGS=`echo $LARGEFILECPPFLAGS -D$rud_lfmacro=$rud_lfvalue`
 	fi
 done
+
+dnl Some system headers rename open, lseek, truncate and others to their
+dnl 64-bit names with a macro when large files are on.  The macro renames a
+dnl method that is defined after that header but declared before it, so
+dnl the two differ.  Turn large files off where that happens.
+if ( test -n "$LARGEFILECPPFLAGS" )
+then
+	AC_MSG_CHECKING(if large files leave method names alone)
+	AC_TRY_COMPILE([class rud_lftest {
+	public:
+		bool	open(const char *);
+		bool	truncate(const char *);
+		bool	lseek(long);
+};
+#include <sys/types.h>
+#include <sys/stat.h>
+#include <fcntl.h>
+#include <unistd.h>
+bool rud_lftest::open(const char *) { return true; }
+bool rud_lftest::truncate(const char *) { return true; }
+bool rud_lftest::lseek(long) { return true; }],
+	[],
+	AC_MSG_RESULT(yes),
+	AC_MSG_RESULT(no)
+	for rud_lfmacro in _FILE_OFFSET_BITS _LARGE_FILES _TIME_BITS __MINGW_USE_VC2005_COMPAT
+	do
+		sed "/^#define $rud_lfmacro /d" confdefs.h > conftest.lfdefs
+		mv conftest.lfdefs confdefs.h
+	done
+	LARGEFILECPPFLAGS=""
+	AC_MSG_NOTICE(large files turned off))
+fi
+
 AC_MSG_CHECKING(for large file flags)
 if ( test -n "$LARGEFILECPPFLAGS" )
 then

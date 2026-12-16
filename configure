@@ -6099,6 +6099,54 @@ do
 		LARGEFILECPPFLAGS=`echo $LARGEFILECPPFLAGS -D$rud_lfmacro=$rud_lfvalue`
 	fi
 done
+
+if ( test -n "$LARGEFILECPPFLAGS" )
+then
+	{ printf "%s\n" "$as_me:${as_lineno-$LINENO}: checking if large files leave method names alone" >&5
+printf %s "checking if large files leave method names alone... " >&6; }
+
+cat confdefs.h - <<_ACEOF >conftest.$ac_ext
+/* end confdefs.h.  */
+class rud_lftest {
+	public:
+		bool	open(const char *);
+		bool	truncate(const char *);
+		bool	lseek(long);
+};
+#include <sys/types.h>
+#include <sys/stat.h>
+#include <fcntl.h>
+#include <unistd.h>
+bool rud_lftest::open(const char *) { return true; }
+bool rud_lftest::truncate(const char *) { return true; }
+bool rud_lftest::lseek(long) { return true; }
+int
+main (void)
+{
+
+  ;
+  return 0;
+}
+_ACEOF
+if ac_fn_cxx_try_compile "$LINENO"
+then :
+  { printf "%s\n" "$as_me:${as_lineno-$LINENO}: result: yes" >&5
+printf "%s\n" "yes" >&6; }
+else $as_nop
+  { printf "%s\n" "$as_me:${as_lineno-$LINENO}: result: no" >&5
+printf "%s\n" "no" >&6; }
+	for rud_lfmacro in _FILE_OFFSET_BITS _LARGE_FILES _TIME_BITS __MINGW_USE_VC2005_COMPAT
+	do
+		sed "/^#define $rud_lfmacro /d" confdefs.h > conftest.lfdefs
+		mv conftest.lfdefs confdefs.h
+	done
+	LARGEFILECPPFLAGS=""
+	{ printf "%s\n" "$as_me:${as_lineno-$LINENO}: large files turned off" >&5
+printf "%s\n" "$as_me: large files turned off" >&6;}
+fi
+rm -f core conftest.err conftest.$ac_objext conftest.beam conftest.$ac_ext
+fi
+
 { printf "%s\n" "$as_me:${as_lineno-$LINENO}: checking for large file flags" >&5
 printf %s "checking for large file flags... " >&6; }
 if ( test -n "$LARGEFILECPPFLAGS" )

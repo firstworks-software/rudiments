@@ -152,8 +152,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - scalar, table, and dictionary setValue() delete the old managed value now
 - file reserve() and advise methods take an off64_t length now, and
   getBlockCount() returns int64_t
-- 32-bit builds use 64-bit file offsets now where supported, an ABI change,
-  unless configured with --disable-largefile
+- 32-bit builds use 64-bit file offsets now where the system headers allow,
+  an ABI change, unless configured with --disable-largefile
 - file getInternalFileStatisticsStructure() returns a struct _stati64 on
   Windows now
 
