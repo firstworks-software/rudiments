@@ -481,6 +481,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   have the field but no blkcnt_t type
 - fixed process::spawn() on Windows for a bare command whose short name
   is longer than the name
+- fixed file::truncate() retrying on errno -1 instead of EINTR
 
 ### Security
 - fixed buffer overflow when unix socket file name is too long

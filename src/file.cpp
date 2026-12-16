@@ -1026,7 +1026,8 @@ bool file::truncate(const char *filename, off64_t size) {
 		int32_t	result;
 		do {
 			result=::truncate(filename,size);
-		} while (result==-1 && error::getErrorNumber()==-1);
+		} while (result==-1 && error::getErrorNumber()==EINTR &&
+						!process::getShutDownFlag());
 		return !result;
 	#else
 		file	f;
@@ -1101,7 +1102,8 @@ bool file::truncate(off64_t size) {
 		#else
 			#error no ftruncate or anything like it
 		#endif
-	} while (result==-1 && error::getErrorNumber()==-1);
+	} while (result==-1 && error::getErrorNumber()==EINTR &&
+					!process::getShutDownFlag());
 	return !result;
 }
 
