@@ -13,7 +13,7 @@
 #include <rudiments/permissions.h>
 #include <rudiments/directory.h>
 #include <rudiments/stdio.h>
-#ifndef RUDIMENTS_HAVE_BLKSIZE_T
+#ifndef RUDIMENTS_HAVE_ST_BLKSIZE
 	#include <rudiments/filesystem.h>
 #endif
 
@@ -354,7 +354,7 @@ class fileprivate {
 		#if defined(RUDIMENTS_HAVE_GETFILEINFORMATIONBYHANDLE)
 			uint64_t	_inode;
 		#endif
-		#ifndef RUDIMENTS_HAVE_BLKSIZE_T
+		#ifndef RUDIMENTS_HAVE_ST_BLKSIZE
 			char		*_name;
 			blksize_t	_blocksize;
 		#endif
@@ -376,7 +376,7 @@ file::file() : filedescriptor() {
 	#if defined(RUDIMENTS_HAVE_GETFILEINFORMATIONBYHANDLE)
 		pvt->_inode=0;
 	#endif
-	#ifndef RUDIMENTS_HAVE_BLKSIZE_T
+	#ifndef RUDIMENTS_HAVE_ST_BLKSIZE
 		pvt->_name=NULL;
 		pvt->_blocksize=0;
 	#endif
@@ -399,7 +399,7 @@ file::~file() {
 		return;
 	}
 
-	#ifndef RUDIMENTS_HAVE_BLKSIZE_T
+	#ifndef RUDIMENTS_HAVE_ST_BLKSIZE
 		if (pvt->_name) {
 			char	*tmpname=pvt->_name;
 			pvt->_name=NULL;
@@ -440,7 +440,7 @@ bool file::lowLevelOpen(const char *name, int32_t flags,
 		return false;
 	}
 
-	#ifndef RUDIMENTS_HAVE_BLKSIZE_T
+	#ifndef RUDIMENTS_HAVE_ST_BLKSIZE
 		delete[] pvt->_name;
 		pvt->_name=charstring::duplicate(name);
 	#endif
@@ -1162,7 +1162,7 @@ bool file::getCurrentProperties() {
 		pvt->_filetype=GetFileType(
 				(HANDLE)getHandleFromFileDescriptor(fd()));
 	#endif
-	#ifndef RUDIMENTS_HAVE_BLKSIZE_T
+	#ifndef RUDIMENTS_HAVE_ST_BLKSIZE
 		filesystem	fs;
 		pvt->_blocksize=0;
 		if (fs.open(pvt->_name)) {
@@ -1246,7 +1246,7 @@ off64_t file::getSize() {
 }
 
 blksize_t file::getBlockSize() {
-	#ifdef RUDIMENTS_HAVE_BLKSIZE_T
+	#ifdef RUDIMENTS_HAVE_ST_BLKSIZE
 		return pvt->_st.st_blksize;
 	#else
 		return pvt->_blocksize;

@@ -848,8 +848,10 @@ class RUDIMENTS_DLLSPEC file : public filedescriptor {
 		virtual off64_t		getSize();
 
 		/** Returns the blocksize to use for most
-		 *  efficient I/O with the file or -1 for
-		 *  systems don't support this. */
+		 *  efficient I/O with the file.  On systems
+		 *  whose struct stat has no st_blksize, this
+		 *  is the block size of the file's file system
+		 *  or 0 if that can't be read. */
 		virtual blksize_t	getBlockSize();
 
 		/** Returns the number of 512-byte blocks

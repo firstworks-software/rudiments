@@ -1472,6 +1472,9 @@
 /* Some systems have struct timeval */
 /* #undef RUDIMENTS_HAVE_STRUCT_TIMEVAL */
 
+/* Some systems have st_blksize in struct stat */
+/* #undef RUDIMENTS_HAVE_ST_BLKSIZE */
+
 /* Some systems have st_blocks in struct stat */
 /* #undef RUDIMENTS_HAVE_ST_BLOCKS */
 
