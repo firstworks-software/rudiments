@@ -81,6 +81,15 @@ class RUDIMENTS_DLLSPEC signalmanager {
 		static	uint32_t	alarm(uint32_t seconds);
 
 		/** Ignore signal "signum".
+		 *
+		 *  On Windows, a Ctrl-C (SIGINT) or Ctrl-Break
+		 *  (SIGTERM) that comes while blocked, or a crash
+		 *  signal that is raised or sent while blocked,
+		 *  waits until a later call unblocks it, and then
+		 *  runs in the thread that makes that call.  With
+		 *  no handler or SIG_DFL, a Ctrl-C or Ctrl-Break
+		 *  then ends the process with exit code 0xC000013A.
+		 *
 		 *  Returns true on success and false on failure. */
 		static	bool	ignoreSignals(signalset *sset);
 
@@ -98,11 +107,18 @@ class RUDIMENTS_DLLSPEC signalmanager {
 		 *    wait runs, including a call in a handler that the
 		 *    wait runs, returns false and sets the error number
 		 *    to EBUSY.
-		 *  - A Ctrl-C or Ctrl-Break that "mask" blocks is lost,
-		 *    not held until the mask is restored.
-		 *  - A wait in a SIGINT or SIGTERM handler is not ended
-		 *    by Ctrl-C or Ctrl-Break, as Windows runs one of
-		 *    those handlers at a time.
+		 *  - A Ctrl-C or Ctrl-Break that "mask" blocks is held
+		 *    until a call unblocks it.  If the restored mask
+		 *    unblocks it, it runs in the thread that waits,
+		 *    before the wait returns.  If the restored mask
+		 *    blocks it too, it stays pending.
+		 *  - In a SIGINT or SIGTERM handler that Windows runs
+		 *    for a Ctrl-C or Ctrl-Break, a wait is ended by a
+		 *    Ctrl-C or Ctrl-Break that is already pending and
+		 *    that "mask" does not block, which the wait runs in
+		 *    the same thread.  A new
+		 *    Ctrl-C or Ctrl-Break does not end it, as Windows
+		 *    runs one of those handlers at a time.
 		 *  - A handler that returns on any thread ends the wait,
 		 *    not only a handler on the thread that waits.
 		 *  - A handler that the wait runs on the thread that
@@ -120,9 +136,7 @@ class RUDIMENTS_DLLSPEC signalmanager {
 		static	bool	waitForSignals(signalset *mask);
 
 		/** Sets "sset" to the set of signals that were raised while
-		 *  blocked, and that have not yet been delivered.  On
-		 *  Windows, a Ctrl-C or Ctrl-Break that is blocked is
-		 *  lost, so neither SIGINT nor SIGTERM is ever in the set.
+		 *  blocked, and that have not yet been delivered.
 		 *  Returns true on success and false on failure. */
 		static	bool	getBlockedSignals(signalset *sset);
 };

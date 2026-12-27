@@ -45,9 +45,11 @@ class signalhandlerprivate {
 		#endif
 		#if defined(RUDIMENTS_HAVE_SETCONSOLECTRLHANDLER)
 			static void	(*_ctrlhandler[NSIG])(int32_t);
-			static bool	_ctrlblocked[NSIG];
+			static LONG	_ctrlblocked[NSIG];
+			static LONG	_ctrlpending[NSIG];
 			static bool	_ctrlinstalled;
 			static BOOL WINAPI	_ctrlHandler(DWORD ctrltype);
+			static void	_ctrlDeliver(int32_t sig);
 			static bool	_installCtrlHandler();
 			static HANDLE 	_timer;
 			static void	(*_alarmhandler)(int32_t);
@@ -491,10 +493,12 @@ bool signalmanager::ignoreSignals(signalset *sset) {
 		bool	result=true;
 		#if defined(RUDIMENTS_HAVE_SETCONSOLECTRLHANDLER)
 			// block or unblock Ctrl-C and Ctrl-Break
-			signalhandlerprivate::_ctrlblocked[SIGINT]=
-					sset->getSignalIsInSet(SIGINT)!=0;
-			signalhandlerprivate::_ctrlblocked[SIGTERM]=
-					sset->getSignalIsInSet(SIGTERM)!=0;
+			InterlockedExchange(
+				&signalhandlerprivate::_ctrlblocked[SIGINT],
+				sset->getSignalIsInSet(SIGINT)!=0);
+			InterlockedExchange(
+				&signalhandlerprivate::_ctrlblocked[SIGTERM],
+				sset->getSignalIsInSet(SIGTERM)!=0);
 			if (signalhandlerprivate::_ctrlblocked[SIGINT] ||
 				signalhandlerprivate::_ctrlblocked[SIGTERM]) {
 				result=signalhandlerprivate::
@@ -519,6 +523,11 @@ bool signalmanager::ignoreSignals(signalset *sset) {
 			signalhandlerprivate::_crashDeliver(SIGFPE);
 			signalhandlerprivate::_crashDeliver(SIGILL);
 			signalhandlerprivate::_crashDeliver(SIGSEGV);
+		#endif
+		#if defined(RUDIMENTS_HAVE_SETCONSOLECTRLHANDLER)
+			// deliver the pending Ctrl-C and Ctrl-Break
+			signalhandlerprivate::_ctrlDeliver(SIGINT);
+			signalhandlerprivate::_ctrlDeliver(SIGTERM);
 		#endif
 		return result;
 	#elif defined(RUDIMENTS_HAVE_SIGACTION)
@@ -641,9 +650,19 @@ bool signalmanager::getBlockedSignals(signalset *sset) {
 	#elif defined(RUDIMENTS_HAVE_SETCONSOLECTRLHANDLER) || \
 		defined(RUDIMENTS_HAVE_SETUNHANDLEDEXCEPTIONFILTER)
 
-		// A blocked Ctrl-C or Ctrl-Break is dropped, so it is never
-		// pending.
 		sset->removeAllSignals();
+		#if defined(RUDIMENTS_HAVE_SETCONSOLECTRLHANDLER)
+			// _ctrlHandler sets the pending flag for a moment even
+			// while the signal is unblocked.
+			if (signalhandlerprivate::_ctrlblocked[SIGINT] &&
+				signalhandlerprivate::_ctrlpending[SIGINT]) {
+				sset->addSignal(SIGINT);
+			}
+			if (signalhandlerprivate::_ctrlblocked[SIGTERM] &&
+				signalhandlerprivate::_ctrlpending[SIGTERM]) {
+				sset->addSignal(SIGTERM);
+			}
+		#endif
 		#ifdef RUDIMENTS_HAVE_CREATETIMERQUEUETIMER
 			// _alarmHandler sets the pending flag for a moment even
 			// while SIGALRM is unblocked.
@@ -729,8 +748,15 @@ bool signalhandler::handleSignal(int32_t signum) {
 }
 
 #if defined(RUDIMENTS_HAVE_SETCONSOLECTRLHANDLER)
+// the exit code of a process that Ctrl-C or Ctrl-Break ends, which older
+// headers do not define
+#ifndef STATUS_CONTROL_C_EXIT
+	#define STATUS_CONTROL_C_EXIT	((DWORD)0xC000013AL)
+#endif
+
 void	(*signalhandlerprivate::_ctrlhandler[NSIG])(int32_t)={NULL};
-bool	signalhandlerprivate::_ctrlblocked[NSIG]={false};
+LONG	signalhandlerprivate::_ctrlblocked[NSIG]={0};
+LONG	signalhandlerprivate::_ctrlpending[NSIG]={0};
 bool	signalhandlerprivate::_ctrlinstalled=false;
 
 BOOL WINAPI signalhandlerprivate::_ctrlHandler(DWORD ctrltype) {
@@ -751,9 +777,18 @@ BOOL WINAPI signalhandlerprivate::_ctrlHandler(DWORD ctrltype) {
 			return TRUE;
 	}
 
+	// While the signal is blocked, the event stays pending, and the
+	// ignoreSignals() or waitForSignals() call that unblocks it delivers
+	// it.  Each side takes the pending flag with InterlockedExchange, so
+	// only one delivers it.
+	InterlockedExchange(&_ctrlpending[sig],1);
+	if (_ctrlblocked[sig] || !InterlockedExchange(&_ctrlpending[sig],0)) {
+		return TRUE;
+	}
+
 	// ignore the signal
 	void	(*handler)(int32_t)=_ctrlhandler[sig];
-	if (_ctrlblocked[sig] || handler==(void(*)(int32_t))SIG_IGN) {
+	if (handler==(void(*)(int32_t))SIG_IGN) {
 		return TRUE;
 	}
 
@@ -766,6 +801,34 @@ BOOL WINAPI signalhandlerprivate::_ctrlHandler(DWORD ctrltype) {
 	handler(sig);
 	_wakeWaiter();
 	return TRUE;
+}
+
+void signalhandlerprivate::_ctrlDeliver(int32_t sig) {
+
+	// The handler runs on this thread before ignoreSignals() or
+	// waitForSignals() returns, as on Unix.  Each side takes the pending
+	// flag with InterlockedExchange, so only one delivers it.
+	if (_ctrlblocked[sig] || !InterlockedExchange(&_ctrlpending[sig],0)) {
+		return;
+	}
+
+	// ignore the signal
+	void	(*handler)(int32_t)=_ctrlhandler[sig];
+	if (handler==(void(*)(int32_t))SIG_IGN) {
+		return;
+	}
+
+	// With no handler, end the process at once, with the exit code that
+	// Windows gives a Ctrl-C or Ctrl-Break that no handler takes.  This can
+	// run on any thread, including a timer thread, so do not use exit() or
+	// ExitProcess().
+	if (!handler || handler==(void(*)(int32_t))SIG_DFL) {
+		TerminateProcess(GetCurrentProcess(),STATUS_CONTROL_C_EXIT);
+		return;
+	}
+
+	handler(sig);
+	_wakeWaiter();
 }
 
 bool signalhandlerprivate::_installCtrlHandler() {
@@ -1014,6 +1077,15 @@ bool signalhandler::handleSignal(int32_t signum, signalhandler *oldhandler) {
 						pvt->_handler;
 				if (oldhandler) {
 					oldhandler->pvt->_handler=prev;
+				}
+
+				// As on Unix, SIG_IGN discards a pending
+				// signal.
+				if (pvt->_handler==
+						(void(*)(int32_t))SIG_IGN) {
+					InterlockedExchange(
+						&signalhandlerprivate::
+						_ctrlpending[signum],0);
 				}
 
 				// A new process group, or an ssh session,

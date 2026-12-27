@@ -876,11 +876,12 @@ int32_t crashNestedMode(const char *mode) {
 }
 
 #ifdef _WIN32
-// the thread that ran the handler of a crash-blocked or crashsendself mode
+// the thread that ran countBlockedSignal, in the crash, Ctrl, alarm and wait
+// modes
 volatile DWORD	handlerthread=0;
 #endif
 
-// a crash handler that returns, and notes the thread that it ran on
+// a handler for any signal that returns, and notes the thread that it ran on
 void countBlockedSignal(int32_t sig) {
 	crashgot=sig;
 	crashcount++;
@@ -1048,6 +1049,124 @@ int32_t crashBlockedMode(const char *mode) {
 	}
 	return NOSIGNAL;
 }
+
+// The child of a ctrl-blocked-* mode.  A Ctrl-C (SIGINT) or Ctrl-Break
+// (SIGTERM) is raised while signalmanager::ignoreSignals blocks it.  Returns
+// the exit code, which is 0 when the signal had the effect that the mode
+// expects, and NOSIGNAL if it did not.  A mode that expects the process to
+// end returns NOSIGNAL if it did not.
+int32_t ctrlBlockedMode(const char *mode) {
+
+	const char	*what=mode+13;
+	int32_t		sig=(!charstring::compare(
+				charstring::findLast(mode,'-')+1,"int"))?
+				SIGINT:SIGTERM;
+	void		(*ign)(int32_t)=(void(*)(int32_t))SIG_IGN;
+	signalset	blocked;
+	signalset	pending;
+	bool		raised=false;
+
+	if (!charstring::compare(what,"handler-",8)) {
+
+		// two raises should return with the handler not run, then the
+		// unblock should run it once, on this thread
+		setHandler(countBlockedSignal,sig);
+		ignoreOnly(sig);
+		raised=process::raiseSignal(sig);
+		raised=(process::raiseSignal(sig) && raised);
+		if (!raised || crashcount) {
+			return NOSIGNAL;
+		}
+		unblockAll();
+		return (ranOnceHere(sig))?0:NOSIGNAL;
+
+	} else if (!charstring::compare(what,"default-",8) ||
+			!charstring::compare(what,"nohandler-",10)) {
+
+		// with SIG_DFL or no handler, the raise should return, then
+		// the unblock should end this process with the Ctrl-C exit code
+		if (!charstring::compare(what,"default-",8)) {
+			setHandler((void(*)(int32_t))SIG_DFL,sig);
+		}
+		ignoreOnly(sig);
+		if (!process::raiseSignal(sig)) {
+			return NOSIGNAL;
+		}
+		createMarkFile();
+		unblockAll();
+		return NOSIGNAL;
+
+	} else if (!charstring::compare(what,"ignore-int")) {
+
+		// with SIG_IGN, the raise should be pending while blocked, and
+		// the unblock should drop it
+		setHandler(ign,SIGINT);
+		ignoreOnly(SIGINT);
+		if (!process::raiseSignal(SIGINT) ||
+				!signalmanager::getBlockedSignals(&pending) ||
+				pending.getSignalIsInSet(SIGINT)!=1) {
+			return NOSIGNAL;
+		}
+		unblockAll();
+		return (signalmanager::getBlockedSignals(&pending) &&
+				!pending.getSignalIsInSet(SIGINT))?0:NOSIGNAL;
+
+	} else if (!charstring::compare(what,"discard-int")) {
+
+		// SIG_IGN should discard the pending raise, so the handler that
+		// is set after it should not run at the unblock
+		setHandler(countBlockedSignal,SIGINT);
+		ignoreOnly(SIGINT);
+		if (!process::raiseSignal(SIGINT) ||
+				!signalmanager::getBlockedSignals(&pending) ||
+				pending.getSignalIsInSet(SIGINT)!=1) {
+			return NOSIGNAL;
+		}
+		setHandler(ign,SIGINT);
+		if (!signalmanager::getBlockedSignals(&pending) ||
+				pending.getSignalIsInSet(SIGINT)) {
+			return NOSIGNAL;
+		}
+		setHandler(countBlockedSignal,SIGINT);
+		unblockAll();
+		return (!crashcount)?0:NOSIGNAL;
+
+	} else if (!charstring::compare(what,"getblocked")) {
+
+		// each raise while blocked should be pending on its own
+		setHandler(countBlockedSignal,SIGINT);
+		setHandler(countBlockedSignal,SIGTERM);
+		blocked.addSignal(SIGINT);
+		blocked.addSignal(SIGTERM);
+		signalmanager::ignoreSignals(&blocked);
+		if (!signalmanager::getBlockedSignals(&pending) ||
+				pending.getSignalIsInSet(SIGINT) ||
+				pending.getSignalIsInSet(SIGTERM)) {
+			return NOSIGNAL;
+		}
+		if (!process::raiseSignal(SIGINT) ||
+				!signalmanager::getBlockedSignals(&pending) ||
+				pending.getSignalIsInSet(SIGINT)!=1 ||
+				pending.getSignalIsInSet(SIGTERM)) {
+			return NOSIGNAL;
+		}
+		if (!process::raiseSignal(SIGTERM) ||
+				!signalmanager::getBlockedSignals(&pending) ||
+				pending.getSignalIsInSet(SIGINT)!=1 ||
+				pending.getSignalIsInSet(SIGTERM)!=1 ||
+				crashcount) {
+			return NOSIGNAL;
+		}
+
+		// the unblock should run both, so none is pending
+		unblockAll();
+		return (crashcount==2 &&
+			signalmanager::getBlockedSignals(&pending) &&
+			!pending.getSignalIsInSet(SIGINT) &&
+			!pending.getSignalIsInSet(SIGTERM))?0:NOSIGNAL;
+	}
+	return NOSIGNAL;
+}
 #endif
 
 #ifdef _WIN32
@@ -1100,6 +1219,31 @@ DWORD WINAPI raiseHeldThenSegv(LPVOID param) {
 	helperthread=GetCurrentThreadId();
 	snooze::macrosnooze(1);
 	held=(process::raiseSignal(SIGFPE) && !crashcount);
+	process::raiseSignal(SIGSEGV);
+	return 0;
+}
+
+// the signal that the wait-blocked modes' helper looks for, and whether it
+// saw it pending
+volatile int32_t	pendingsig=0;
+volatile bool		sawpending=false;
+
+// Make the ready file a second after the helper starts, wait up to 10
+// seconds for the parent's signal to be pending, then raise SIGSEGV, which
+// ends the wait.
+DWORD WINAPI readyThenEndWhenPending(LPVOID param) {
+	helperthread=GetCurrentThreadId();
+	snooze::macrosnooze(1);
+	createReadyFile();
+	signalset	pending;
+	for (uint16_t i=0; i<100 && !sawpending; i++) {
+		if (signalmanager::getBlockedSignals(&pending) &&
+				pending.getSignalIsInSet(pendingsig)==1) {
+			sawpending=true;
+		} else {
+			snooze::microsnooze(0,100000);
+		}
+	}
 	process::raiseSignal(SIGSEGV);
 	return 0;
 }
@@ -1234,6 +1378,25 @@ int32_t waitMode(const char *mode) {
 		waited=waitInterrupted(NULL);
 		return (waited && ranOnceHere(SIGFPE))?0:NOSIGNAL;
 
+	} else if (!charstring::compare(what,"pending-ctrlc") ||
+			!charstring::compare(what,"pending-ctrlbreak")) {
+
+		// The wait should run the pending Ctrl-C or Ctrl-Break on this
+		// thread, and return at once.  The alarm ends a wait that the
+		// signal does not end.
+		int32_t	sig=(!charstring::compare(what,"pending-ctrlc"))?
+							SIGINT:SIGTERM;
+		setHandler(countBlockedSignal,sig);
+		setHandler(recordOtherSignal,SIGALRM);
+		ignoreOnly(sig);
+		if (!process::raiseSignal(sig) || crashcount) {
+			return NOSIGNAL;
+		}
+		signalmanager::alarm(5);
+		waited=waitInterrupted(NULL);
+		signalmanager::alarm(0);
+		return (waited && ranOnceHere(sig) && !gotother)?0:NOSIGNAL;
+
 	} else if (!charstring::compare(what,"restore")) {
 
 		// The wait should hold the SIGFPE, end at the SIGSEGV, and
@@ -1269,20 +1432,27 @@ int32_t waitMode(const char *mode) {
 		waited=waitInterrupted(NULL);
 		return (waited && ranOnceElsewhere(SIGALRM))?0:NOSIGNAL;
 
-	} else if (!charstring::compare(what,"blocked")) {
+	} else if (!charstring::compare(what,"blocked") ||
+			!charstring::compare(what,"blocked-ctrlbreak")) {
 
-		// the wait blocks the parent's Ctrl-C, which is lost, so only
-		// the alarm should end the wait
-		setHandler(recordSignal,SIGINT);
-		setHandler(countBlockedSignal,SIGALRM);
-		blocked.addSignal(SIGINT);
-		signalmanager::alarm(3);
-		if (!startHelper(delayedReady)) {
+		// The wait should hold the parent's Ctrl-C or Ctrl-Break, end
+		// at the helper's SIGSEGV, and run the held signal's handler
+		// on this thread when it restores the mask.
+		int32_t	sig=(!charstring::compare(what,"blocked"))?
+							SIGINT:SIGTERM;
+		setHandler(countBlockedSignal,sig);
+		setHandler(countSegv,SIGSEGV);
+		blocked.addSignal(sig);
+		pendingsig=sig;
+		helper=startHelper(readyThenEndWhenPending);
+		if (!helper) {
 			return NOSIGNAL;
 		}
 		waited=waitInterrupted(&blocked);
-		return (waited && ranOnceElsewhere(SIGALRM) && !gotsig)?
-								0:NOSIGNAL;
+		WaitForSingleObject(helper,INFINITE);
+		return (waited && sawpending && segvcount==1 &&
+				segvthread==helperthread &&
+				ranOnceHere(sig))?0:NOSIGNAL;
 
 	} else if (!charstring::compare(what,"busy")) {
 
@@ -1988,6 +2158,41 @@ int main(int argc, const char **argv) {
 				0,true,0,3));
 		stdoutput.printf("\n");
 
+		stdoutput.printf("Ctrl-C or Ctrl-Break raised "
+					"while blocked...\n");
+		test("Ctrl-C raised twice, unblock runs the handler once",
+			runChild(cmd.getString(),"ctrl-blocked-handler-int",
+					0,true,0,0));
+		test("Ctrl-Break raised twice, unblock runs the handler once",
+			runChild(cmd.getString(),"ctrl-blocked-handler-term",
+					0,true,0,0));
+		test("Ctrl-C raised, SIG_DFL, unblock ends the process",
+			runMarkChild(cmd.getString(),
+				"ctrl-blocked-default-int",
+				SIGINT));
+		test("Ctrl-Break raised, SIG_DFL, unblock ends the process",
+			runMarkChild(cmd.getString(),
+				"ctrl-blocked-default-term",
+				SIGTERM));
+		test("Ctrl-C raised, no handler, unblock ends the process",
+			runMarkChild(cmd.getString(),
+				"ctrl-blocked-nohandler-int",
+				SIGINT));
+		test("Ctrl-Break raised, no handler, unblock ends the process",
+			runMarkChild(cmd.getString(),
+				"ctrl-blocked-nohandler-term",
+				SIGTERM));
+		test("Ctrl-C raised, SIG_IGN, pending, then dropped",
+			runChild(cmd.getString(),"ctrl-blocked-ignore-int",
+					0,true,0,0));
+		test("SIG_IGN discards a pending Ctrl-C",
+			runChild(cmd.getString(),"ctrl-blocked-discard-int",
+					0,true,0,0));
+		test("Ctrl-C and Ctrl-Break while blocked are pending",
+			runChild(cmd.getString(),"ctrl-blocked-getblocked",
+					0,true,0,0));
+		stdoutput.printf("\n");
+
 		stdoutput.printf("wait for signals...\n");
 		test("Ctrl-C ends the wait",
 			runChild(cmd.getString(),"wait-ctrlc",
@@ -2010,15 +2215,24 @@ int main(int argc, const char **argv) {
 		test("pending SIGFPE runs at the wait",
 			runChild(cmd.getString(),"wait-pending-crash",
 						0,true,0,0));
+		test("pending Ctrl-C runs at the wait",
+			runChild(cmd.getString(),"wait-pending-ctrlc",
+						0,true,0,0));
+		test("pending Ctrl-Break runs at the wait",
+			runChild(cmd.getString(),"wait-pending-ctrlbreak",
+						0,true,0,0));
 		test("SIGFPE held by the wait runs at the restore",
 			runChild(cmd.getString(),"wait-restore",
 						0,true,0,0));
 		test("SIG_IGN Ctrl-C does not end the wait",
 			runChild(cmd.getString(),"wait-ignored",
 						SIGINT,true,0,0));
-		test("blocked Ctrl-C does not end the wait",
+		test("blocked Ctrl-C runs when the wait restores the mask",
 			runChild(cmd.getString(),"wait-blocked",
 						SIGINT,true,0,0));
+		test("blocked Ctrl-Break runs when the wait restores the mask",
+			runChild(cmd.getString(),"wait-blocked-ctrlbreak",
+						SIGTERM,true,0,0));
 		test("second wait fails with EBUSY",
 			runChild(cmd.getString(),"wait-busy",
 						0,true,0,0));
@@ -2151,6 +2365,10 @@ int main(int argc, const char **argv) {
 	} else if (!charstring::compare(mode,"crash-blocked-",14)) {
 
 		return crashBlockedMode(mode);
+
+	} else if (!charstring::compare(mode,"ctrl-blocked-",13)) {
+
+		return ctrlBlockedMode(mode);
 
 	} else if (!charstring::compare(mode,"wait-",5)) {
 
