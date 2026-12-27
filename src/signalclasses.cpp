@@ -47,6 +47,7 @@ class signalhandlerprivate {
 			static void	(*_ctrlhandler[NSIG])(int32_t);
 			static LONG	_ctrlblocked[NSIG];
 			static LONG	_ctrlpending[NSIG];
+			static LONG	_ctrlhandlerlock;
 			static bool	_ctrlinstalled;
 			static BOOL WINAPI	_ctrlHandler(DWORD ctrltype);
 			static void	_ctrlDeliver(int32_t sig);
@@ -55,6 +56,7 @@ class signalhandlerprivate {
 			static void	(*_alarmhandler)(int32_t);
 			static LONG	_alarmblocked;
 			static LONG	_alarmpending;
+			static LONG	_alarmhandlerlock;
 			static VOID CALLBACK	_alarmHandler(PVOID aPrameter,
 						BOOLEAN timerorwaitfired);
 			static void	_alarmAction();
@@ -397,6 +399,7 @@ HANDLE			signalhandlerprivate::_timer=INVALID_HANDLE_VALUE;
 void			(*signalhandlerprivate::_alarmhandler)(int32_t)=NULL;
 LONG			signalhandlerprivate::_alarmblocked=0;
 LONG			signalhandlerprivate::_alarmpending=0;
+LONG			signalhandlerprivate::_alarmhandlerlock=0;
 
 VOID signalhandlerprivate::_alarmHandler(PVOID parameter,
 						BOOLEAN timerorwaitfired) {
@@ -757,6 +760,7 @@ bool signalhandler::handleSignal(int32_t signum) {
 void	(*signalhandlerprivate::_ctrlhandler[NSIG])(int32_t)={NULL};
 LONG	signalhandlerprivate::_ctrlblocked[NSIG]={0};
 LONG	signalhandlerprivate::_ctrlpending[NSIG]={0};
+LONG	signalhandlerprivate::_ctrlhandlerlock=0;
 bool	signalhandlerprivate::_ctrlinstalled=false;
 
 BOOL WINAPI signalhandlerprivate::_ctrlHandler(DWORD ctrltype) {
@@ -1055,10 +1059,20 @@ bool signalhandler::handleSignal(int32_t signum, signalhandler *oldhandler) {
 		#ifdef RUDIMENTS_HAVE_CREATETIMERQUEUETIMER
 			if (signum==SIGALRM) {
 				// copy handler, return previous
+				// Swap under a lock, or two installs at once
+				// could both get back the same previous
+				// handler.
+				while (InterlockedExchange(
+						&signalhandlerprivate::
+						_alarmhandlerlock,1)) {
+					Sleep(1);
+				}
 				void	(*prev)(int32_t)=
 					signalhandlerprivate::_alarmhandler;
 				signalhandlerprivate::_alarmhandler=
 						pvt->_handler;
+				InterlockedExchange(&signalhandlerprivate::
+						_alarmhandlerlock,0);
 				if (oldhandler) {
 					oldhandler->pvt->_handler=prev;
 				}
@@ -1071,10 +1085,18 @@ bool signalhandler::handleSignal(int32_t signum, signalhandler *oldhandler) {
 			case SIGINT:
 			case SIGTERM:
 				// copy handler, return previous
+				// Swap under a lock, as for SIGALRM.
+				while (InterlockedExchange(
+						&signalhandlerprivate::
+						_ctrlhandlerlock,1)) {
+					Sleep(1);
+				}
 				prev=signalhandlerprivate::
 						_ctrlhandler[signum];
 				signalhandlerprivate::_ctrlhandler[signum]=
 						pvt->_handler;
+				InterlockedExchange(&signalhandlerprivate::
+						_ctrlhandlerlock,0);
 				if (oldhandler) {
 					oldhandler->pvt->_handler=prev;
 				}
