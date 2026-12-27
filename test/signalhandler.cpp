@@ -975,6 +975,46 @@ int32_t crashBlockedMode(const char *mode) {
 		setHandler(countBlockedSignal,SIGABRT);
 		ignoreOnly(SIGABRT);
 		throw 1;
+
+	} else if (!charstring::compare(what,"nohandler-raise-",16)) {
+
+		// with no handler set, the raise should return, then the
+		// unblock should end this process with the signal as the
+		// exit code
+		ignoreOnly(sig);
+		if (!process::raiseSignal(sig)) {
+			return NOSIGNAL;
+		}
+		createMarkFile();
+		unblockAll();
+		return NOSIGNAL;
+
+	} else if (!charstring::compare(what,"nohandler-send-",15)) {
+
+		// with no handler set, the send should return, then the
+		// unblock should end this process with the signal as the
+		// exit code
+		ignoreOnly(sig);
+		if (!process::sendSignal(process::getProcessId(),sig)) {
+			return NOSIGNAL;
+		}
+		createMarkFile();
+		unblockAll();
+		return NOSIGNAL;
+
+	} else if (!charstring::compare(what,"nohandler-throw")) {
+
+		// with no handler set, an uncaught throw should still end
+		// this process with exit code SIGABRT
+		ignoreOnly(SIGABRT);
+		throw 1;
+
+	} else if (!charstring::compare(what,"nohandler-other")) {
+
+		// with no crash signal blocked, an uncaught throw should end
+		// this process with the C runtime's exit code, 3
+		ignoreOnly(SIGINT);
+		throw 1;
 	}
 	return NOSIGNAL;
 }
@@ -1536,6 +1576,34 @@ int main(int argc, const char **argv) {
 		test("throw while SIGABRT blocked ends the process",
 			runChild(cmd.getString(),"crash-blocked-throw",
 					0,true,SIGABRT,0));
+		test("SIGSEGV raised, no handler, unblock ends the process",
+			runMarkChild(cmd.getString(),
+				"crash-blocked-nohandler-raise-segv",
+				SIGSEGV));
+		test("SIGFPE raised, no handler, unblock ends the process",
+			runMarkChild(cmd.getString(),
+				"crash-blocked-nohandler-raise-fpe",
+				SIGFPE));
+		test("SIGILL raised, no handler, unblock ends the process",
+			runMarkChild(cmd.getString(),
+				"crash-blocked-nohandler-raise-ill",
+				SIGILL));
+		test("SIGABRT raised, no handler, unblock ends the process",
+			runMarkChild(cmd.getString(),
+				"crash-blocked-nohandler-raise-abrt",
+				SIGABRT));
+		test("SIGSEGV sent, no handler, unblock ends the process",
+			runMarkChild(cmd.getString(),
+				"crash-blocked-nohandler-send-segv",
+				SIGSEGV));
+		test("throw, SIGABRT blocked, no handler, ends the process",
+			runChild(cmd.getString(),
+				"crash-blocked-nohandler-throw",
+				0,true,SIGABRT,0));
+		test("throw with SIGINT blocked ends with exit code 3",
+			runChild(cmd.getString(),
+				"crash-blocked-nohandler-other",
+				0,true,0,3));
 		#endif
 		stdoutput.printf("\n");
 

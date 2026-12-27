@@ -69,6 +69,7 @@ class signalhandlerprivate {
 			static DWORD	_crashtls;
 			static LONG	_crashtlslock;
 			static void	_allocCrashTls();
+			static void	_installCrashFilter();
 			static void	_crashDeliver(int32_t sig);
 			static int32_t	_crashSignal(DWORD code);
 			static LONG WINAPI	_crashFilter(
@@ -422,6 +423,12 @@ bool signalmanager::ignoreSignals(signalset *sset) {
 			InterlockedExchange(
 				&signalhandlerprivate::_crashblocked[SIGSEGV],
 				sset->getSignalIsInSet(SIGSEGV)!=0);
+			if (signalhandlerprivate::_crashblocked[SIGABRT] ||
+				signalhandlerprivate::_crashblocked[SIGFPE] ||
+				signalhandlerprivate::_crashblocked[SIGILL] ||
+				signalhandlerprivate::_crashblocked[SIGSEGV]) {
+				signalhandlerprivate::_installCrashFilter();
+			}
 		#endif
 		bool	result=true;
 		#if defined(RUDIMENTS_HAVE_SETCONSOLECTRLHANDLER)
@@ -632,6 +639,17 @@ void signalhandlerprivate::_allocCrashTls() {
 		_crashtls=TlsAlloc();
 	}
 	InterlockedExchange(&_crashtlslock,0);
+}
+
+void signalhandlerprivate::_installCrashFilter() {
+
+	// allocate the per-thread handler slot
+	_allocCrashTls();
+
+	// This replaces the filter that the program or the C runtime set, and
+	// does not call it.  The C runtime's filter acts only on an uncaught
+	// C++ throw.
+	SetUnhandledExceptionFilter(_crashFilter);
 }
 
 void signalhandlerprivate::_crashDeliver(int32_t sig) {
@@ -858,11 +876,7 @@ bool signalhandler::handleSignal(int32_t signum, signalhandler *oldhandler) {
 					oldhandler->pvt->_handler=prev;
 				}
 
-				// allocate the per-thread handler slot
-				signalhandlerprivate::_allocCrashTls();
-
-				SetUnhandledExceptionFilter(
-					signalhandlerprivate::_crashFilter);
+				signalhandlerprivate::_installCrashFilter();
 				return true;
 			#endif
 		}

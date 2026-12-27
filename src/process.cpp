@@ -1145,7 +1145,7 @@ bool process::raiseSignal(int32_t signum) {
 				// signal's handler already runs on this
 				// thread, then it returns at once, and the
 				// handler runs again after it returns.  But if
-				// no install of a crash handler got a
+				// no install of the crash filter got a
 				// per-thread slot, then a raise inside any
 				// crash handler ends the process.  The record's
 				// own array has the argument type that
