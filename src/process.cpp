@@ -1135,10 +1135,13 @@ bool process::raiseSignal(int32_t signum) {
 				// build with the Microsoft compiler, if the
 				// signal's handler already runs on this
 				// thread, then it returns at once, and the
-				// handler runs again after it returns.  The
-				// record's own array has the argument type
-				// that RaiseException takes in old and new
-				// headers alike.
+				// handler runs again after it returns.  But if
+				// no install of a crash handler got a
+				// per-thread slot, then a raise inside any
+				// crash handler ends the process.  The record's
+				// own array has the argument type that
+				// RaiseException takes in old and new headers
+				// alike.
 				EXCEPTION_RECORD	record;
 				record.ExceptionInformation[0]=
 							CRASHRAISEDMARKER;

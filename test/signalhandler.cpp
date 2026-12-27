@@ -27,6 +27,9 @@
 // the exit code of a child that no signal ended
 #define NOSIGNAL	99
 
+// the exit code of a child that could not use up the per-thread slots
+#define TLSLEFT		98
+
 // send signal 0 to the child, which only checks that it runs
 #define SIGNAL0		-1
 
@@ -604,6 +607,28 @@ void raisebackSegv(int32_t sig) {
 		nestedok=false;
 	}
 }
+
+// the per-thread slots of a noslot mode
+DWORD	tlsslots[2048];
+
+// take every free per-thread slot, and return how many, or -1 if they
+// never ran out
+int32_t useAllTlsSlots() {
+	for (int32_t i=0; i<2048; i++) {
+		tlsslots[i]=TlsAlloc();
+		if (tlsslots[i]==TLS_OUT_OF_INDEXES) {
+			return i;
+		}
+	}
+	return -1;
+}
+
+// free the first count slots that useAllTlsSlots took
+void freeTlsSlots(int32_t count) {
+	for (int32_t i=0; i<count; i++) {
+		TlsFree(tlsslots[i]);
+	}
+}
 #endif
 
 #ifdef _MSC_VER
@@ -665,7 +690,8 @@ void staleFpe(int32_t sig) {
 // another crash, then the mode checks what ran.  Returns the exit code,
 // which is 0 when the crash had the effect that the mode expects, and
 // NOSIGNAL if it did not.  A mode that expects the crash to end the process
-// returns NOSIGNAL if it did not.
+// returns NOSIGNAL if it did not.  The noslot mode returns TLSLEFT if it
+// could not use up the per-thread slots.
 int32_t crashNestedMode(const char *mode) {
 
 	const char	*what=mode+13;
@@ -779,6 +805,20 @@ int32_t crashNestedMode(const char *mode) {
 		raised=process::raiseSignal(SIGFPE);
 		return (raised && nestedok && fperuns==2 &&
 						segvruns==1)?0:NOSIGNAL;
+
+	} else if (!charstring::compare(what,"noslot")) {
+
+		// with no per-thread slot free when the handlers are set, the
+		// raise inside the SIGILL handler should end this process,
+		// and the SIGSEGV handler should not run
+		int32_t	taken=useAllTlsSlots();
+		if (taken==-1) {
+			return TLSLEFT;
+		}
+		setNestedChain(SIGILL,SIGSEGV,SIGFPE);
+		freeTlsSlots(taken);
+		process::raiseSignal(SIGILL);
+		return NOSIGNAL;
 	#endif
 
 	#ifdef _MSC_VER
@@ -1281,6 +1321,9 @@ int main(int argc, const char **argv) {
 		test("SIGFPE handler raises SIGSEGV, which raises SIGFPE",
 			runChild(cmd.getString(),"crash-nested-raiseback",
 						0,true,0,0));
+		test("SIGILL handler raises SIGSEGV, no per-thread slot free",
+			runChild(cmd.getString(),"crash-nested-noslot",
+						0,true,SIGSEGV,0));
 		#endif
 		#ifdef _MSC_VER
 		test("SIGFPE handler catches its fault",

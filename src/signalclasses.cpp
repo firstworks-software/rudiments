@@ -66,6 +66,8 @@ class signalhandlerprivate {
 			static void	(*_crashhandler[NSIG])(int32_t);
 			static bool	_crashblocked[NSIG];
 			static DWORD	_crashtls;
+			static LONG	_crashtlslock;
+			static void	_allocCrashTls();
 			static int32_t	_crashSignal(DWORD code);
 			static LONG WINAPI	_crashFilter(
 						struct _EXCEPTION_POINTERS *ei);
@@ -597,6 +599,26 @@ bool signalhandlerprivate::_installCtrlHandler() {
 void	(*signalhandlerprivate::_crashhandler[NSIG])(int32_t)={NULL};
 bool	signalhandlerprivate::_crashblocked[NSIG]={false};
 DWORD	signalhandlerprivate::_crashtls=TLS_OUT_OF_INDEXES;
+LONG	signalhandlerprivate::_crashtlslock=0;
+
+void signalhandlerprivate::_allocCrashTls() {
+
+	// Allocate the slot under a lock, or two first installs at once could
+	// both write the index.  The index only goes from TLS_OUT_OF_INDEXES to
+	// a real one, and a DWORD read is atomic, so an install that finds a
+	// real one takes no lock.  A failed TlsAlloc is tried again at each
+	// later install.
+	if (_crashtls!=TLS_OUT_OF_INDEXES) {
+		return;
+	}
+	while (InterlockedExchange(&_crashtlslock,1)) {
+		Sleep(1);
+	}
+	if (_crashtls==TLS_OUT_OF_INDEXES) {
+		_crashtls=TlsAlloc();
+	}
+	InterlockedExchange(&_crashtlslock,0);
+}
 
 int32_t signalhandlerprivate::_crashSignal(DWORD code) {
 	switch (code) {
@@ -664,7 +686,9 @@ LONG signalhandlerprivate::_crashDispatch(EXCEPTION_POINTERS *ei,
 	// While the signal's handler runs on this thread, a raise of the
 	// signal waits until the handler returns, and a real fault of it
 	// ends the process, as on Unix.  A C++ throw is never held back,
-	// as abort() unblocks SIGABRT on Unix.
+	// as abort() unblocks SIGABRT on Unix.  Without the per-thread slot,
+	// _crashCall gives the handler no frame, and either one ends the
+	// process.
 	for (crashstate *s=outer; s; s=s->outer) {
 		if (s->sig==sig && (sig!=SIGABRT || raised)) {
 			if (raised) {
@@ -701,10 +725,18 @@ void signalhandlerprivate::_crashCall(void (*handler)(int32_t),
 					int32_t sig,
 					crashstate *st) {
 	#ifdef _MSC_VER
-		// track the innermost handler on this thread
-		if (_crashtls!=TLS_OUT_OF_INDEXES) {
-			TlsSetValue(_crashtls,st);
+		// Without the slot, the filter of an outer frame cannot see
+		// that this handler runs, and would run it again for a real
+		// fault inside it.  So run it with no frame, and then a crash
+		// inside it ends the process, as in a gcc build.
+		DWORD	tls=_crashtls;
+		if (tls==TLS_OUT_OF_INDEXES) {
+			handler(sig);
+			return;
 		}
+
+		// track the innermost handler on this thread
+		TlsSetValue(tls,st);
 
 		// Windows never passes a crash inside the handler to the
 		// unhandled exception filter, so this frame's filter dispatches
@@ -719,9 +751,7 @@ void signalhandlerprivate::_crashCall(void (*handler)(int32_t),
 		} __finally {
 			// Pop on an unwind past this frame too, or the next
 			// crash would see a handler that no longer runs.
-			if (_crashtls!=TLS_OUT_OF_INDEXES) {
-				TlsSetValue(_crashtls,st->outer);
-			}
+			TlsSetValue(tls,st->outer);
 		}
 	#else
 		handler(sig);
@@ -788,11 +818,7 @@ bool signalhandler::handleSignal(int32_t signum, signalhandler *oldhandler) {
 				}
 
 				// allocate the per-thread handler slot
-				if (signalhandlerprivate::_crashtls==
-						TLS_OUT_OF_INDEXES) {
-					signalhandlerprivate::_crashtls=
-							TlsAlloc();
-				}
+				signalhandlerprivate::_allocCrashTls();
 
 				SetUnhandledExceptionFilter(
 					signalhandlerprivate::_crashFilter);
