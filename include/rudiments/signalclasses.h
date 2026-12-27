@@ -80,7 +80,8 @@ class RUDIMENTS_DLLSPEC signalmanager {
 		 *  and returns 0. */
 		static	uint32_t	alarm(uint32_t seconds);
 
-		/** Ignore signal "signum".
+		/** Blocks the signals in the signal set "sset" and unblocks
+		 *  every other signal.
 		 *
 		 *  On Windows, a Ctrl-C (SIGINT) or Ctrl-Break
 		 *  (SIGTERM) that comes while blocked, or a crash
