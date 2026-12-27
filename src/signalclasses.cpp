@@ -64,10 +64,12 @@ class signalhandlerprivate {
 				struct crashstate	*outer;
 			};
 			static void	(*_crashhandler[NSIG])(int32_t);
-			static bool	_crashblocked[NSIG];
+			static LONG	_crashblocked[NSIG];
+			static LONG	_crashpending[NSIG];
 			static DWORD	_crashtls;
 			static LONG	_crashtlslock;
 			static void	_allocCrashTls();
+			static void	_crashDeliver(int32_t sig);
 			static int32_t	_crashSignal(DWORD code);
 			static LONG WINAPI	_crashFilter(
 						struct _EXCEPTION_POINTERS *ei);
@@ -408,14 +410,18 @@ bool signalmanager::ignoreSignals(signalset *sset) {
 		#endif
 		#if defined(RUDIMENTS_HAVE_SETUNHANDLEDEXCEPTIONFILTER)
 			// block or unblock the crash signals
-			signalhandlerprivate::_crashblocked[SIGABRT]=
-					sset->getSignalIsInSet(SIGABRT)!=0;
-			signalhandlerprivate::_crashblocked[SIGFPE]=
-					sset->getSignalIsInSet(SIGFPE)!=0;
-			signalhandlerprivate::_crashblocked[SIGILL]=
-					sset->getSignalIsInSet(SIGILL)!=0;
-			signalhandlerprivate::_crashblocked[SIGSEGV]=
-					sset->getSignalIsInSet(SIGSEGV)!=0;
+			InterlockedExchange(
+				&signalhandlerprivate::_crashblocked[SIGABRT],
+				sset->getSignalIsInSet(SIGABRT)!=0);
+			InterlockedExchange(
+				&signalhandlerprivate::_crashblocked[SIGFPE],
+				sset->getSignalIsInSet(SIGFPE)!=0);
+			InterlockedExchange(
+				&signalhandlerprivate::_crashblocked[SIGILL],
+				sset->getSignalIsInSet(SIGILL)!=0);
+			InterlockedExchange(
+				&signalhandlerprivate::_crashblocked[SIGSEGV],
+				sset->getSignalIsInSet(SIGSEGV)!=0);
 		#endif
 		bool	result=true;
 		#if defined(RUDIMENTS_HAVE_SETCONSOLECTRLHANDLER)
@@ -429,6 +435,13 @@ bool signalmanager::ignoreSignals(signalset *sset) {
 				result=signalhandlerprivate::
 						_installCtrlHandler();
 			}
+		#endif
+		#if defined(RUDIMENTS_HAVE_SETUNHANDLEDEXCEPTIONFILTER)
+			// deliver the pending crash signals
+			signalhandlerprivate::_crashDeliver(SIGABRT);
+			signalhandlerprivate::_crashDeliver(SIGFPE);
+			signalhandlerprivate::_crashDeliver(SIGILL);
+			signalhandlerprivate::_crashDeliver(SIGSEGV);
 		#endif
 		return result;
 	#elif defined(RUDIMENTS_HAVE_SIGACTION)
@@ -597,7 +610,8 @@ bool signalhandlerprivate::_installCtrlHandler() {
 #define CRASHRAISEDMARKER	0x72756469
 
 void	(*signalhandlerprivate::_crashhandler[NSIG])(int32_t)={NULL};
-bool	signalhandlerprivate::_crashblocked[NSIG]={false};
+LONG	signalhandlerprivate::_crashblocked[NSIG]={0};
+LONG	signalhandlerprivate::_crashpending[NSIG]={0};
 DWORD	signalhandlerprivate::_crashtls=TLS_OUT_OF_INDEXES;
 LONG	signalhandlerprivate::_crashtlslock=0;
 
@@ -618,6 +632,17 @@ void signalhandlerprivate::_allocCrashTls() {
 		_crashtls=TlsAlloc();
 	}
 	InterlockedExchange(&_crashtlslock,0);
+}
+
+void signalhandlerprivate::_crashDeliver(int32_t sig) {
+
+	// A raise runs the handler on this thread before ignoreSignals()
+	// returns, as on Unix, or ends the process if there is no handler.
+	// Each side takes the pending flag with InterlockedExchange, so only
+	// one delivers it.
+	if (!_crashblocked[sig] && InterlockedExchange(&_crashpending[sig],0)) {
+		process::raiseSignal(sig);
+	}
 }
 
 int32_t signalhandlerprivate::_crashSignal(DWORD code) {
@@ -663,13 +688,29 @@ LONG signalhandlerprivate::_crashDispatch(EXCEPTION_POINTERS *ei,
 	// process::sendSignal(), which raise the same exception code.
 	EXCEPTION_RECORD	*record=ei->ExceptionRecord;
 	int32_t	sig=_crashSignal(record->ExceptionCode);
-	if (!sig || _crashblocked[sig]) {
+	if (!sig) {
 		return EXCEPTION_CONTINUE_SEARCH;
 	}
 
 	// tell a raise from a real fault
 	bool	raised=(record->NumberParameters==1 &&
 			record->ExceptionInformation[0]==CRASHRAISEDMARKER);
+
+	// While the signal is blocked, a raise or a send of it stays pending,
+	// and the ignoreSignals() call that unblocks it runs the handler.  Set
+	// the flag before the second check, as _alarmHandler does, so that
+	// either that call or this one delivers it.  A real fault or a C++
+	// throw of a blocked signal ends the process.
+	if (_crashblocked[sig]) {
+		if (!raised) {
+			return EXCEPTION_CONTINUE_SEARCH;
+		}
+		InterlockedExchange(&_crashpending[sig],1);
+		if (_crashblocked[sig] ||
+			!InterlockedExchange(&_crashpending[sig],0)) {
+			return EXCEPTION_CONTINUE_EXECUTION;
+		}
+	}
 
 	// The filter of each outer frame also sees a fault that an inner
 	// frame passes on, so start from the innermost handler on this thread.

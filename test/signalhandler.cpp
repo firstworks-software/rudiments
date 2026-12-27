@@ -845,6 +845,103 @@ int32_t crashNestedMode(const char *mode) {
 	return NOSIGNAL;
 }
 
+#ifdef _WIN32
+// the thread that ran the handler of a crash-blocked mode
+volatile DWORD	handlerthread=0;
+
+void countBlockedSignal(int32_t sig) {
+	crashgot=sig;
+	crashcount++;
+	handlerthread=GetCurrentThreadId();
+}
+
+// unblock every signal
+void unblockAll() {
+	signalset	emptyset;
+	signalmanager::ignoreSignals(&emptyset);
+}
+
+// whether the handler of sig ran once, on the calling thread
+bool ranOnceHere(int32_t sig) {
+	return (crashcount==1 && crashgot==sig &&
+			handlerthread==GetCurrentThreadId());
+}
+
+// The child of a crash-blocked-* mode.  A crash signal is raised or sent
+// while signalmanager::ignoreSignals blocks it.  Returns the exit code,
+// which is 0 when the signal had the effect that the mode expects, and
+// NOSIGNAL if it did not.  A mode that expects the process to end returns
+// NOSIGNAL if it did not.
+int32_t crashBlockedMode(const char *mode) {
+
+	const char	*what=mode+14;
+	int32_t		sig=modeSignal(mode);
+	bool		raised=false;
+
+	if (!charstring::compare(what,"raise-",6)) {
+
+		// the raise should return with the handler not run, then the
+		// unblock should run it once, on this thread
+		setHandler(countBlockedSignal,sig);
+		ignoreOnly(sig);
+		raised=process::raiseSignal(sig);
+		if (!raised || crashcount) {
+			return NOSIGNAL;
+		}
+		unblockAll();
+		return (ranOnceHere(sig))?0:NOSIGNAL;
+
+	} else if (!charstring::compare(what,"twice")) {
+
+		// two raises should run the handler once, at the unblock
+		setHandler(countBlockedSignal,SIGSEGV);
+		ignoreOnly(SIGSEGV);
+		raised=process::raiseSignal(SIGSEGV);
+		raised=(process::raiseSignal(SIGSEGV) && raised);
+		if (!raised || crashcount) {
+			return NOSIGNAL;
+		}
+		unblockAll();
+		return (ranOnceHere(SIGSEGV))?0:NOSIGNAL;
+
+	} else if (!charstring::compare(what,"default-",8)) {
+
+		// the raise should return, then the unblock should end this
+		// process with the signal as the exit code
+		setHandler((void(*)(int32_t))SIG_DFL,sig);
+		ignoreOnly(sig);
+		if (!process::raiseSignal(sig)) {
+			return NOSIGNAL;
+		}
+		createMarkFile();
+		unblockAll();
+		return NOSIGNAL;
+
+	} else if (!charstring::compare(what,"send-",5)) {
+
+		// the send should return with the handler not run, then the
+		// unblock should run it once, on this thread
+		setHandler(countBlockedSignal,sig);
+		ignoreOnly(sig);
+		raised=process::sendSignal(process::getProcessId(),sig);
+		if (!raised || crashcount) {
+			return NOSIGNAL;
+		}
+		unblockAll();
+		return (ranOnceHere(sig))?0:NOSIGNAL;
+
+	} else if (!charstring::compare(what,"throw")) {
+
+		// an uncaught throw is no raise, so it should end this process
+		// with exit code SIGABRT
+		setHandler(countBlockedSignal,SIGABRT);
+		ignoreOnly(SIGABRT);
+		throw 1;
+	}
+	return NOSIGNAL;
+}
+#endif
+
 // how often each handler ran, SIGINT first
 volatile int32_t	handled[2]={0,0};
 
@@ -1335,6 +1432,57 @@ int main(int argc, const char **argv) {
 		#endif
 		stdoutput.printf("\n");
 
+		#ifdef _WIN32
+		stdoutput.printf("crash raised or sent while blocked...\n");
+		test("SIGSEGV raised, unblock runs the handler",
+			runChild(cmd.getString(),"crash-blocked-raise-segv",
+					0,true,0,0));
+		test("SIGFPE raised, unblock runs the handler",
+			runChild(cmd.getString(),"crash-blocked-raise-fpe",
+					0,true,0,0));
+		test("SIGILL raised, unblock runs the handler",
+			runChild(cmd.getString(),"crash-blocked-raise-ill",
+					0,true,0,0));
+		test("SIGABRT raised, unblock runs the handler",
+			runChild(cmd.getString(),"crash-blocked-raise-abrt",
+					0,true,0,0));
+		test("SIGSEGV raised twice, one run",
+			runChild(cmd.getString(),"crash-blocked-twice",
+					0,true,0,0));
+		test("SIGSEGV raised, SIG_DFL, unblock ends the process",
+			runMarkChild(cmd.getString(),
+				"crash-blocked-default-segv",
+				SIGSEGV));
+		test("SIGFPE raised, SIG_DFL, unblock ends the process",
+			runMarkChild(cmd.getString(),
+				"crash-blocked-default-fpe",
+				SIGFPE));
+		test("SIGILL raised, SIG_DFL, unblock ends the process",
+			runMarkChild(cmd.getString(),
+				"crash-blocked-default-ill",
+				SIGILL));
+		test("SIGABRT raised, SIG_DFL, unblock ends the process",
+			runMarkChild(cmd.getString(),
+				"crash-blocked-default-abrt",
+				SIGABRT));
+		test("SIGSEGV sent to self, unblock runs the handler",
+			runChild(cmd.getString(),"crash-blocked-send-segv",
+					0,true,0,0));
+		test("SIGFPE sent to self, unblock runs the handler",
+			runChild(cmd.getString(),"crash-blocked-send-fpe",
+					0,true,0,0));
+		test("SIGILL sent to self, unblock runs the handler",
+			runChild(cmd.getString(),"crash-blocked-send-ill",
+					0,true,0,0));
+		test("SIGABRT sent to self, unblock runs the handler",
+			runChild(cmd.getString(),"crash-blocked-send-abrt",
+					0,true,0,0));
+		test("throw while SIGABRT blocked ends the process",
+			runChild(cmd.getString(),"crash-blocked-throw",
+					0,true,SIGABRT,0));
+		#endif
+		stdoutput.printf("\n");
+
 		// A raise reaches only the caller, so the parent must get no
 		// signal and survive.  Set handlers that record one, which on
 		// Windows also enables Ctrl-C in the parent.
@@ -1441,6 +1589,12 @@ int main(int argc, const char **argv) {
 	} else if (!charstring::compare(mode,"crash-nested-",13)) {
 
 		return crashNestedMode(mode);
+
+	#ifdef _WIN32
+	} else if (!charstring::compare(mode,"crash-blocked-",14)) {
+
+		return crashBlockedMode(mode);
+	#endif
 
 	} else if (!charstring::compare(mode,"signal0")) {
 

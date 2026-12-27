@@ -466,6 +466,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - fixed the Windows crash signals to each get their own handler and signal,
   also inside a crash handler, and process::raiseSignal() and sendSignal()
   to make them
+- fixed a Windows crash signal raised or sent while blocked to stay pending
 - fixed SIGINT and SIGTERM on Windows to have separate handlers, and
   process::sendSignal() and raiseSignal() to send Ctrl-C and Ctrl-Break
   to one process
