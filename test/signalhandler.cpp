@@ -576,6 +576,34 @@ void setNestedChain(int32_t first, int32_t last, int32_t fltsig) {
 		sig=nestedNext(sig);
 	}
 }
+
+// how often the SIGFPE and SIGSEGV handlers of a raiseback or stale mode ran
+volatile int32_t	fperuns=0;
+volatile int32_t	segvruns=0;
+
+// raise SIGSEGV on the first run, end the process on a third
+void raisebackFpe(int32_t sig) {
+	fperuns++;
+	if (fperuns>2) {
+		process::exitImmediately(NOSIGNAL);
+	}
+	if (fperuns==1) {
+		if (!process::raiseSignal(SIGSEGV) || fperuns!=1) {
+			nestedok=false;
+		}
+	}
+}
+
+// raise SIGFPE, which returns at once while the SIGFPE handler runs
+void raisebackSegv(int32_t sig) {
+	segvruns++;
+	if (segvruns>1) {
+		process::exitImmediately(NOSIGNAL);
+	}
+	if (!process::raiseSignal(SIGFPE) || fperuns!=1) {
+		nestedok=false;
+	}
+}
 #endif
 
 #ifdef _MSC_VER
@@ -586,6 +614,50 @@ void faultInOwnTry(int32_t sig) {
 	} __except(EXCEPTION_EXECUTE_HANDLER) {
 		crashcount++;
 	}
+}
+
+// the filter of staleRaise catches only the fault that the handler makes
+volatile int32_t	stalefault=0;
+volatile int32_t	stalecaught=0;
+
+LONG staleFilter() {
+	return (stalefault)?EXCEPTION_EXECUTE_HANDLER:
+				EXCEPTION_CONTINUE_SEARCH;
+}
+
+// raise SIGSEGV inside a __try that catches only the fault of its handler
+__declspec(noinline) void staleRaise() {
+	__try {
+		if (!process::raiseSignal(SIGSEGV)) {
+			nestedok=false;
+		}
+	} __except(staleFilter()) {
+		stalefault=0;
+		stalecaught++;
+	}
+}
+
+// fault on the first run, which staleRaise catches, and end the process on
+// a third
+void staleSegv(int32_t sig) {
+	segvruns++;
+	if (segvruns>2) {
+		process::exitImmediately(NOSIGNAL);
+	}
+	if (segvruns==1) {
+		stalefault=1;
+		fault(SIGSEGV);
+	}
+}
+
+// raise SIGSEGV twice from the same call path
+void staleFpe(int32_t sig) {
+	fperuns++;
+	if (fperuns>1) {
+		process::exitImmediately(NOSIGNAL);
+	}
+	staleRaise();
+	staleRaise();
 }
 #endif
 
@@ -698,6 +770,15 @@ int32_t crashNestedMode(const char *mode) {
 		setNestedChain(SIGFPE,SIGSEGV,SIGILL);
 		process::raiseSignal(SIGFPE);
 		return NOSIGNAL;
+
+	} else if (!charstring::compare(what,"raiseback")) {
+
+		// the SIGFPE handler should run twice when the raise returns
+		setHandler(raisebackFpe,SIGFPE);
+		setHandler(raisebackSegv,SIGSEGV);
+		raised=process::raiseSignal(SIGFPE);
+		return (raised && nestedok && fperuns==2 &&
+						segvruns==1)?0:NOSIGNAL;
 	#endif
 
 	#ifdef _MSC_VER
@@ -709,6 +790,16 @@ int32_t crashNestedMode(const char *mode) {
 		setHandler(recordOtherSignal,SIGSEGV);
 		raised=process::raiseSignal(SIGFPE);
 		return (raised && crashcount==1 && !gotother)?0:NOSIGNAL;
+
+	} else if (!charstring::compare(what,"stale")) {
+
+		// the SIGSEGV handler should run again after the program
+		// caught its fault
+		setHandler(staleFpe,SIGFPE);
+		setHandler(staleSegv,SIGSEGV);
+		raised=process::raiseSignal(SIGFPE);
+		return (raised && nestedok && fperuns==1 && segvruns==2 &&
+						stalecaught==1)?0:NOSIGNAL;
 	#endif
 	}
 	return NOSIGNAL;
@@ -1187,10 +1278,16 @@ int main(int argc, const char **argv) {
 			runChild(cmd.getString(),
 				"crash-nested-faultmiddle3",
 				0,true,SIGILL,0));
+		test("SIGFPE handler raises SIGSEGV, which raises SIGFPE",
+			runChild(cmd.getString(),"crash-nested-raiseback",
+						0,true,0,0));
 		#endif
 		#ifdef _MSC_VER
 		test("SIGFPE handler catches its fault",
 			runChild(cmd.getString(),"crash-nested-seh",
+						0,true,0,0));
+		test("SIGSEGV handler runs again after a caught fault",
+			runChild(cmd.getString(),"crash-nested-stale",
 						0,true,0,0));
 		#endif
 		stdoutput.printf("\n");
