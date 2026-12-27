@@ -47,10 +47,14 @@ class signalhandlerprivate {
 			static void	(*_ctrlhandler[NSIG])(int32_t);
 			static LONG	_ctrlblocked[NSIG];
 			static LONG	_ctrlpending[NSIG];
+			static LONG	_ctrlrunning[NSIG];
+			static DWORD	_ctrlowner[NSIG];
 			static LONG	_ctrlhandlerlock;
 			static bool	_ctrlinstalled;
 			static BOOL WINAPI	_ctrlHandler(DWORD ctrltype);
 			static void	_ctrlDeliver(int32_t sig);
+			static BOOL	_ctrlRun(int32_t sig, bool arrived);
+			static BOOL	_ctrlCall(int32_t sig, bool arrived);
 			static bool	_installCtrlHandler();
 			static HANDLE 	_timer;
 			static void	(*_alarmhandler)(int32_t);
@@ -655,8 +659,9 @@ bool signalmanager::getBlockedSignals(signalset *sset) {
 
 		sset->removeAllSignals();
 		#if defined(RUDIMENTS_HAVE_SETCONSOLECTRLHANDLER)
-			// _ctrlHandler sets the pending flag for a moment even
-			// while the signal is unblocked.
+			// _ctrlHandler sets the pending flag even while the
+			// signal is unblocked, for a moment, or until the
+			// handler that runs returns.
 			if (signalhandlerprivate::_ctrlblocked[SIGINT] &&
 				signalhandlerprivate::_ctrlpending[SIGINT]) {
 				sset->addSignal(SIGINT);
@@ -760,6 +765,8 @@ bool signalhandler::handleSignal(int32_t signum) {
 void	(*signalhandlerprivate::_ctrlhandler[NSIG])(int32_t)={NULL};
 LONG	signalhandlerprivate::_ctrlblocked[NSIG]={0};
 LONG	signalhandlerprivate::_ctrlpending[NSIG]={0};
+LONG	signalhandlerprivate::_ctrlrunning[NSIG]={0};
+DWORD	signalhandlerprivate::_ctrlowner[NSIG]={0};
 LONG	signalhandlerprivate::_ctrlhandlerlock=0;
 bool	signalhandlerprivate::_ctrlinstalled=false;
 
@@ -783,56 +790,92 @@ BOOL WINAPI signalhandlerprivate::_ctrlHandler(DWORD ctrltype) {
 
 	// While the signal is blocked, the event stays pending, and the
 	// ignoreSignals() or waitForSignals() call that unblocks it delivers
-	// it.  Each side takes the pending flag with InterlockedExchange, so
-	// only one delivers it.
+	// it.
 	InterlockedExchange(&_ctrlpending[sig],1);
-	if (_ctrlblocked[sig] || !InterlockedExchange(&_ctrlpending[sig],0)) {
-		return TRUE;
-	}
-
-	// ignore the signal
-	void	(*handler)(int32_t)=_ctrlhandler[sig];
-	if (handler==(void(*)(int32_t))SIG_IGN) {
-		return TRUE;
-	}
-
-	// With no handler, return FALSE, so that Windows ends the process as
-	// it does when no handler is set.
-	if (!handler || handler==(void(*)(int32_t))SIG_DFL) {
-		return FALSE;
-	}
-
-	handler(sig);
-	_wakeWaiter();
-	return TRUE;
+	return _ctrlRun(sig,true);
 }
 
 void signalhandlerprivate::_ctrlDeliver(int32_t sig) {
 
 	// The handler runs on this thread before ignoreSignals() or
-	// waitForSignals() returns, as on Unix.  Each side takes the pending
-	// flag with InterlockedExchange, so only one delivers it.
-	if (_ctrlblocked[sig] || !InterlockedExchange(&_ctrlpending[sig],0)) {
-		return;
+	// waitForSignals() returns, as on Unix.
+	_ctrlRun(sig,false);
+}
+
+BOOL signalhandlerprivate::_ctrlRun(int32_t sig, bool arrived) {
+
+	// An unblock inside the handler, on the thread that runs it, runs the
+	// pending event at once, as on Unix, where the unblock replaces the
+	// mask that the handler runs with.  A thread writes only its own id or
+	// 0 there, so the check needs no lock.
+	if (!arrived && _ctrlowner[sig]==GetCurrentThreadId()) {
+		return _ctrlCall(sig,arrived);
 	}
 
-	// ignore the signal
-	void	(*handler)(int32_t)=_ctrlhandler[sig];
-	if (handler==(void(*)(int32_t))SIG_IGN) {
-		return;
+	// While the handler runs, on another thread or further up this one,
+	// an event stays pending, and the thread that runs the handler runs it
+	// again after it returns, as on Unix.  Each event sets the pending
+	// flag before it tries the running flag, and that thread checks the
+	// pending flag again after it clears the running flag, so no event is
+	// lost in between.
+	BOOL	result=TRUE;
+	while (result && !_ctrlblocked[sig] && _ctrlpending[sig] &&
+			!InterlockedExchange(&_ctrlrunning[sig],1)) {
+		_ctrlowner[sig]=GetCurrentThreadId();
+		#ifdef _MSC_VER
+			// Clear the flag even if the handler leaves by an
+			// unwind.  A function with a __try can hold no C++
+			// objects.
+			__try {
+				result=_ctrlCall(sig,arrived);
+			} __finally {
+				_ctrlowner[sig]=0;
+				InterlockedExchange(&_ctrlrunning[sig],0);
+			}
+		#else
+			result=_ctrlCall(sig,arrived);
+			_ctrlowner[sig]=0;
+			InterlockedExchange(&_ctrlrunning[sig],0);
+		#endif
 	}
+	return result;
+}
 
-	// With no handler, end the process at once, with the exit code that
-	// Windows gives a Ctrl-C or Ctrl-Break that no handler takes.  This can
-	// run on any thread, including a timer thread, so do not use exit() or
-	// ExitProcess().
-	if (!handler || handler==(void(*)(int32_t))SIG_DFL) {
-		TerminateProcess(GetCurrentProcess(),STATUS_CONTROL_C_EXIT);
-		return;
+BOOL signalhandlerprivate::_ctrlCall(int32_t sig, bool arrived) {
+
+	// Run the handler for each pending event.  The running flag keeps this
+	// to one thread, but an install of SIG_IGN clears the pending flag too,
+	// so take it with InterlockedExchange.  The handler can change while
+	// it runs, so read it again for each event.
+	while (!_ctrlblocked[sig] &&
+			InterlockedExchange(&_ctrlpending[sig],0)) {
+
+		// ignore the signal
+		void	(*handler)(int32_t)=_ctrlhandler[sig];
+		if (handler==(void(*)(int32_t))SIG_IGN) {
+			continue;
+		}
+
+		// With no handler, on the thread of a Ctrl-C or Ctrl-Break,
+		// return FALSE, so that Windows ends the process as it does
+		// when no handler is set.  On the thread of an unblock, end
+		// the process at once, with the exit code that Windows gives a
+		// Ctrl-C or Ctrl-Break that no handler takes.  That can be any
+		// thread, including a timer thread, so do not use exit() or
+		// ExitProcess().
+		if (!handler || handler==(void(*)(int32_t))SIG_DFL) {
+			if (arrived) {
+				return FALSE;
+			}
+			TerminateProcess(GetCurrentProcess(),
+						STATUS_CONTROL_C_EXIT);
+			return TRUE;
+		}
+
+		handler(sig);
+		_wakeWaiter();
 	}
-
-	handler(sig);
-	_wakeWaiter();
+	return TRUE;
 }
 
 bool signalhandlerprivate::_installCtrlHandler() {

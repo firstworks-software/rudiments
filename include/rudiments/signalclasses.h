@@ -113,13 +113,15 @@ class RUDIMENTS_DLLSPEC signalmanager {
 		 *    unblocks it, it runs in the thread that waits,
 		 *    before the wait returns.  If the restored mask
 		 *    blocks it too, it stays pending.
-		 *  - In a SIGINT or SIGTERM handler that Windows runs
-		 *    for a Ctrl-C or Ctrl-Break, a wait is ended by a
-		 *    Ctrl-C or Ctrl-Break that is already pending and
+		 *  - In a SIGINT or SIGTERM handler, a wait is ended by
+		 *    a Ctrl-C or Ctrl-Break that is already pending and
 		 *    that "mask" does not block, which the wait runs in
-		 *    the same thread.  A new
-		 *    Ctrl-C or Ctrl-Break does not end it, as Windows
-		 *    runs one of those handlers at a time.
+		 *    the same thread.  A new one of the handler's own
+		 *    signal does not end it, as it waits until the
+		 *    handler returns.  In a handler that Windows runs
+		 *    for a Ctrl-C or Ctrl-Break, a new one of the other
+		 *    signal does not end it either, as Windows runs one
+		 *    of those handlers at a time.
 		 *  - A handler that returns on any thread ends the wait,
 		 *    not only a handler on the thread that waits.
 		 *  - A handler that the wait runs on the thread that
@@ -170,7 +172,12 @@ class RUDIMENTS_DLLSPEC signalhandler : public object {
 		 *  On Windows, SIGINT is Ctrl-C and SIGTERM is
 		 *  Ctrl-Break.  For either, a SIG_DFL handler lets
 		 *  the event end the process, as if no handler was
-		 *  set, and SIG_IGN ignores it.  For SIGABRT,
+		 *  set, and SIG_IGN ignores it.  An event that comes
+		 *  while its handler runs waits until the handler
+		 *  returns, as on Unix.  A call in the handler to
+		 *  ignoreSignals() or waitForSignals(), with a mask
+		 *  that does not block the signal, runs it at once.
+		 *  For SIGABRT,
 		 *  SIGFPE, SIGILL and SIGSEGV, SIG_IGN acts as
 		 *  SIG_DFL.
 		 *
@@ -187,7 +194,12 @@ class RUDIMENTS_DLLSPEC signalhandler : public object {
 		 *  On Windows, SIGINT is Ctrl-C and SIGTERM is
 		 *  Ctrl-Break.  For either, a SIG_DFL handler lets
 		 *  the event end the process, as if no handler was
-		 *  set, and SIG_IGN ignores it.  For SIGABRT,
+		 *  set, and SIG_IGN ignores it.  An event that comes
+		 *  while its handler runs waits until the handler
+		 *  returns, as on Unix.  A call in the handler to
+		 *  ignoreSignals() or waitForSignals(), with a mask
+		 *  that does not block the signal, runs it at once.
+		 *  For SIGABRT,
 		 *  SIGFPE, SIGILL and SIGSEGV, SIG_IGN acts as
 		 *  SIG_DFL.
 		 *

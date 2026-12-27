@@ -1050,6 +1050,60 @@ int32_t crashBlockedMode(const char *mode) {
 	return NOSIGNAL;
 }
 
+// whether the raise on the helper of the ctrl-blocked-overlap-int and
+// ctrl-blocked-unblock-int modes returned true, and whether the helper ended
+// in time
+bool	raisedonhelper=false;
+bool	joinedhelper=false;
+
+// raise SIGINT on the helper
+DWORD WINAPI raiseIntOnHelper(LPVOID param) {
+	raisedonhelper=process::raiseSignal(SIGINT);
+	return 0;
+}
+
+// raise SIGINT on a helper, and wait up to 10 seconds for the helper
+void raiseIntAndJoin() {
+	DWORD	id;
+	HANDLE	helper=CreateThread(NULL,0,raiseIntOnHelper,NULL,0,&id);
+	if (helper) {
+		joinedhelper=(WaitForSingleObject(helper,10000)==WAIT_OBJECT_0);
+		CloseHandle(helper);
+	}
+}
+
+// how many runs of the ctrl-blocked-overlap-int mode's handler are under way,
+// and whether two ever were at once
+LONG	overlapdepth=0;
+bool	overlapped=false;
+
+// count the signal, and on the first run raise it again on a helper
+void countAndRaiseOnHelper(int32_t sig) {
+	if (InterlockedIncrement(&overlapdepth)>1) {
+		overlapped=true;
+	}
+	countBlockedSignal(sig);
+	if (crashcount==1) {
+		raiseIntAndJoin();
+	}
+	InterlockedDecrement(&overlapdepth);
+}
+
+// whether the unblock in the ctrl-blocked-unblock-int mode's handler ran the
+// raise that waited for the handler
+bool	unblockran=false;
+
+// count the signal, and on the first run raise it again on a helper, then
+// unblock every signal
+void countRaiseOnHelperAndUnblock(int32_t sig) {
+	countBlockedSignal(sig);
+	if (crashcount==1) {
+		raiseIntAndJoin();
+		unblockAll();
+		unblockran=(crashcount==2);
+	}
+}
+
 // The child of a ctrl-blocked-* mode.  A Ctrl-C (SIGINT) or Ctrl-Break
 // (SIGTERM) is raised while signalmanager::ignoreSignals blocks it.  Returns
 // the exit code, which is 0 when the signal had the effect that the mode
@@ -1164,6 +1218,36 @@ int32_t ctrlBlockedMode(const char *mode) {
 			signalmanager::getBlockedSignals(&pending) &&
 			!pending.getSignalIsInSet(SIGINT) &&
 			!pending.getSignalIsInSet(SIGTERM))?0:NOSIGNAL;
+
+	} else if (!charstring::compare(what,"overlap-int")) {
+
+		// A raise on another thread while the handler that the unblock
+		// runs is still running should wait until the handler returns,
+		// then run it again on this thread, so it never runs twice at
+		// once.
+		setHandler(countAndRaiseOnHelper,SIGINT);
+		ignoreOnly(SIGINT);
+		if (!process::raiseSignal(SIGINT) || crashcount) {
+			return NOSIGNAL;
+		}
+		unblockAll();
+		return (raisedonhelper && joinedhelper && !overlapped &&
+				crashcount==2 && crashgot==SIGINT &&
+				handlerthread==GetCurrentThreadId())?0:NOSIGNAL;
+
+	} else if (!charstring::compare(what,"unblock-int")) {
+
+		// An unblock in the handler, on the thread that runs it, should
+		// run the raise that waits for the handler at once.
+		setHandler(countRaiseOnHelperAndUnblock,SIGINT);
+		ignoreOnly(SIGINT);
+		if (!process::raiseSignal(SIGINT) || crashcount) {
+			return NOSIGNAL;
+		}
+		unblockAll();
+		return (raisedonhelper && joinedhelper && unblockran &&
+				crashcount==2 && crashgot==SIGINT &&
+				handlerthread==GetCurrentThreadId())?0:NOSIGNAL;
 	}
 	return NOSIGNAL;
 }
@@ -2190,6 +2274,12 @@ int main(int argc, const char **argv) {
 					0,true,0,0));
 		test("Ctrl-C and Ctrl-Break while blocked are pending",
 			runChild(cmd.getString(),"ctrl-blocked-getblocked",
+					0,true,0,0));
+		test("second Ctrl-C waits for the running handler",
+			runChild(cmd.getString(),"ctrl-blocked-overlap-int",
+					0,true,0,0));
+		test("unblock in the handler runs a second Ctrl-C at once",
+			runChild(cmd.getString(),"ctrl-blocked-unblock-int",
 					0,true,0,0));
 		stdoutput.printf("\n");
 
