@@ -64,16 +64,20 @@ class RUDIMENTS_DLLSPEC signalmanager {
 		 *
 		 *  On Windows, if no handler is set for SIGALRM,
 		 *  then the alarm ends the process with exit code
-		 *  142.  A handler runs in a different thread.  An
-		 *  alarm that comes while SIGALRM is in the set
-		 *  passed to ignoreSignals() waits until a later
-		 *  call leaves SIGALRM out, and runs in the thread
-		 *  that makes that call.
+		 *  142.  A handler runs in a timer thread.  An
+		 *  alarm that comes while ignoreSignals() or the
+		 *  mask of waitForSignals() blocks SIGALRM waits
+		 *  until a later call to either one unblocks it,
+		 *  and then runs in the thread that makes that
+		 *  call.
 		 *
 		 *  Returns the number of seconds that were
 		 *  remaining until any previously scheduled
 		 *  alarm was to be delivered or 0 if there
-		 *  was no previously scheduled alarm. */
+		 *  was no previously scheduled alarm.  Where
+		 *  there is no alarm, as in a build for Windows
+		 *  before 2000, sets the error number to ENOSYS
+		 *  and returns 0. */
 		static	uint32_t	alarm(uint32_t seconds);
 
 		/** Ignore signal "signum".
@@ -81,12 +85,44 @@ class RUDIMENTS_DLLSPEC signalmanager {
 		static	bool	ignoreSignals(signalset *sset);
 
 		/** Wait until a signal NOT in the signal set "mask" has been
-		 *  received.
-		 *  Returns true on success and false on failure. */
+		 *  received and its handler has run.  The signals in "mask"
+		 *  are blocked during the wait, and the mask from before
+		 *  the call is restored before it returns.  A NULL "mask"
+		 *  blocks no signal.
+		 *
+		 *  On Windows:
+		 *  - The mask is the same for every thread, so a call to
+		 *    ignoreSignals() by another thread during the wait is
+		 *    undone when the wait restores the mask.
+		 *  - One thread waits at a time.  A call while another
+		 *    wait runs, including a call in a handler that the
+		 *    wait runs, returns false and sets the error number
+		 *    to EBUSY.
+		 *  - A Ctrl-C or Ctrl-Break that "mask" blocks is lost,
+		 *    not held until the mask is restored.
+		 *  - A wait in a SIGINT or SIGTERM handler is not ended
+		 *    by Ctrl-C or Ctrl-Break, as Windows runs one of
+		 *    those handlers at a time.
+		 *  - A handler that returns on any thread ends the wait,
+		 *    not only a handler on the thread that waits.
+		 *  - A handler that the wait runs on the thread that
+		 *    waits can leave by a throw.  In a build with the
+		 *    Microsoft compiler, the mask is then restored, and
+		 *    a later wait works.  In other builds, the mask may
+		 *    not be restored, and every later wait fails with
+		 *    EBUSY.
+		 *  - As with ignoreSignals(), a mask that blocks a crash
+		 *    signal sets the unhandled exception filter again,
+		 *    in place of one that the program set since.
+		 *
+		 *  Returns true and sets the error number to EINTR when a
+		 *  handler has run, and false on failure. */
 		static	bool	waitForSignals(signalset *mask);
 
-		/** Sets "sset" to the set of signals that were raised, but
-		 *  blocked during the most recent call to waitForSignals().
+		/** Sets "sset" to the set of signals that were raised while
+		 *  blocked, and that have not yet been delivered.  On
+		 *  Windows, a Ctrl-C or Ctrl-Break that is blocked is
+		 *  lost, so neither SIGINT nor SIGTERM is ever in the set.
 		 *  Returns true on success and false on failure. */
 		static	bool	getBlockedSignals(signalset *sset);
 };

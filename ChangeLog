@@ -96,6 +96,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - added detach() methods to wastebasket
 - added sys::getMinInt(), sys::getMaxInt(), sys::getMinUInt() and
   sys::getMaxUInt()
+- added signalmanager::waitForSignals() and getBlockedSignals() on Windows
 
 ### Changed
 - process::sendSignal() and raiseSignal() fail with ENOSYS for SIGINT and

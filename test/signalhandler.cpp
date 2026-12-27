@@ -10,6 +10,7 @@
 #include <rudiments/permissions.h>
 #include <rudiments/file.h>
 #include <rudiments/snooze.h>
+#include <rudiments/error.h>
 #include <rudiments/stdio.h>
 #include "test.cpp"
 #ifdef _WIN32
@@ -1020,6 +1021,358 @@ int32_t crashBlockedMode(const char *mode) {
 }
 #endif
 
+#ifdef _WIN32
+// the helper thread of a wait-* mode
+volatile DWORD	helperthread=0;
+
+// the thread that ran the SIGSEGV handler of the wait-restore mode, and how
+// often it ran
+volatile DWORD		segvthread=0;
+volatile int32_t	segvcount=0;
+
+// whether the wait held the SIGFPE that the wait-restore mode raised
+volatile bool	held=false;
+
+// whether the wait-busy mode's helper is about to wait, and whether its
+// wait returned true with EINTR
+volatile bool	helperwaiting=false;
+volatile bool	helperwaited=false;
+
+// wait, and return whether the wait returned true with EINTR
+bool waitInterrupted(signalset *mask) {
+	return (signalmanager::waitForSignals(mask) &&
+			error::getErrorNumber()==EINTR);
+}
+
+// start a helper thread
+HANDLE startHelper(LPTHREAD_START_ROUTINE func) {
+	DWORD	id;
+	return CreateThread(NULL,0,func,NULL,0,&id);
+}
+
+// Make the ready file a second after the helper starts, so that the parent
+// does not send the signal before the wait.
+DWORD WINAPI delayedReady(LPVOID param) {
+	snooze::macrosnooze(1);
+	createReadyFile();
+	return 0;
+}
+
+// raise SIGSEGV a second after the helper starts
+DWORD WINAPI raiseSegvLater(LPVOID param) {
+	helperthread=GetCurrentThreadId();
+	snooze::macrosnooze(1);
+	process::raiseSignal(SIGSEGV);
+	return 0;
+}
+
+// raise SIGFPE, which the wait holds, then SIGSEGV, which ends the wait
+DWORD WINAPI raiseHeldThenSegv(LPVOID param) {
+	helperthread=GetCurrentThreadId();
+	snooze::macrosnooze(1);
+	held=(process::raiseSignal(SIGFPE) && !crashcount);
+	process::raiseSignal(SIGSEGV);
+	return 0;
+}
+
+// wait in the helper
+DWORD WINAPI waitInHelper(LPVOID param) {
+	helperwaiting=true;
+	helperwaited=waitInterrupted(NULL);
+	return 0;
+}
+
+// wait up to 10 seconds for the helper to be about to wait
+bool waitForHelperWaiting() {
+	for (uint16_t i=0; i<100 && !helperwaiting; i++) {
+		snooze::microsnooze(0,100000);
+	}
+	return helperwaiting;
+}
+
+// wait up to 10 seconds for a blocked alarm to be pending, so that the
+// handler never runs on the timer thread
+bool waitForPendingAlarm() {
+	signalset	pending;
+	for (uint16_t i=0; i<100; i++) {
+		if (signalmanager::getBlockedSignals(&pending) &&
+				pending.getSignalIsInSet(SIGALRM)==1) {
+			return true;
+		}
+		snooze::microsnooze(0,100000);
+	}
+	return false;
+}
+
+// count the SIGSEGV of the wait-restore mode, and note its thread
+void countSegv(int32_t sig) {
+	segvcount++;
+	segvthread=GetCurrentThreadId();
+}
+
+// whether the handler of sig ran once, on another thread
+bool ranOnceElsewhere(int32_t sig) {
+	return (crashcount==1 && crashgot==sig &&
+			handlerthread!=GetCurrentThreadId());
+}
+
+#ifdef _MSC_VER
+// count the signal, then throw out of the handler
+void countAndThrow(int32_t sig) {
+	crashcount++;
+	throw 1;
+}
+#endif
+
+// The child of a wait-* mode.  It waits with signalmanager::waitForSignals,
+// or checks the signals that are pending, then checks what ran.  Returns the
+// exit code, which is 0 when the wait had the effect that the mode expects,
+// and NOSIGNAL if it did not.
+int32_t waitMode(const char *mode) {
+
+	const char	*what=mode+5;
+	void		(*ign)(int32_t)=(void(*)(int32_t))SIG_IGN;
+	signalset	blocked;
+	signalset	pending;
+	HANDLE		helper=NULL;
+	bool		waited=false;
+
+	if (!charstring::compare(what,"ctrlc") ||
+		!charstring::compare(what,"ctrlbreak")) {
+
+		// the parent's Ctrl-C or Ctrl-Break should end the wait
+		int32_t	sig=(!charstring::compare(what,"ctrlc"))?
+							SIGINT:SIGTERM;
+		setHandler(recordSignal,sig);
+		if (!startHelper(delayedReady)) {
+			return NOSIGNAL;
+		}
+		waited=waitInterrupted(NULL);
+		return (waited && gotsig==sig)?0:NOSIGNAL;
+
+	} else if (!charstring::compare(what,"crashsend")) {
+
+		// the parent's SIGSEGV should end the wait, from another
+		// thread
+		setHandler(countBlockedSignal,SIGSEGV);
+		if (!startHelper(delayedReady)) {
+			return NOSIGNAL;
+		}
+		waited=waitInterrupted(NULL);
+		return (waited && ranOnceElsewhere(SIGSEGV))?0:NOSIGNAL;
+
+	} else if (!charstring::compare(what,"crashthread")) {
+
+		// a SIGSEGV raised on the helper should end the wait
+		setHandler(countBlockedSignal,SIGSEGV);
+		if (!startHelper(raiseSegvLater)) {
+			return NOSIGNAL;
+		}
+		waited=waitInterrupted(NULL);
+		return (waited && crashcount==1 && crashgot==SIGSEGV &&
+				handlerthread==helperthread)?0:NOSIGNAL;
+
+	} else if (!charstring::compare(what,"alarm")) {
+
+		// the alarm should end the wait, from a timer thread
+		setHandler(countBlockedSignal,SIGALRM);
+		signalmanager::alarm(1);
+		waited=waitInterrupted(NULL);
+		return (waited && ranOnceElsewhere(SIGALRM))?0:NOSIGNAL;
+
+	} else if (!charstring::compare(what,"pending-alarm")) {
+
+		// the wait should run the pending alarm on this thread, and
+		// return at once
+		setHandler(countBlockedSignal,SIGALRM);
+		ignoreOnly(SIGALRM);
+		signalmanager::alarm(1);
+		if (!waitForPendingAlarm() || crashcount) {
+			return NOSIGNAL;
+		}
+		waited=waitInterrupted(NULL);
+		return (waited && ranOnceHere(SIGALRM))?0:NOSIGNAL;
+
+	} else if (!charstring::compare(what,"pending-crash")) {
+
+		// the wait should run the pending SIGFPE on this thread, and
+		// return at once
+		setHandler(countBlockedSignal,SIGFPE);
+		ignoreOnly(SIGFPE);
+		if (!process::raiseSignal(SIGFPE) || crashcount) {
+			return NOSIGNAL;
+		}
+		waited=waitInterrupted(NULL);
+		return (waited && ranOnceHere(SIGFPE))?0:NOSIGNAL;
+
+	} else if (!charstring::compare(what,"restore")) {
+
+		// The wait should hold the SIGFPE, end at the SIGSEGV, and
+		// run the SIGFPE handler on this thread when it restores the
+		// mask.  Then SIGFPE should no longer be blocked.
+		setHandler(countBlockedSignal,SIGFPE);
+		setHandler(countSegv,SIGSEGV);
+		blocked.addSignal(SIGFPE);
+		helper=startHelper(raiseHeldThenSegv);
+		if (!helper) {
+			return NOSIGNAL;
+		}
+		waited=waitInterrupted(&blocked);
+		WaitForSingleObject(helper,INFINITE);
+		if (!waited || !held || segvcount!=1 ||
+					segvthread!=helperthread ||
+					!ranOnceHere(SIGFPE)) {
+			return NOSIGNAL;
+		}
+		return (process::raiseSignal(SIGFPE) && crashcount==2)?
+								0:NOSIGNAL;
+
+	} else if (!charstring::compare(what,"ignored")) {
+
+		// the parent's Ctrl-C is ignored, so only the alarm should
+		// end the wait
+		setHandler(ign,SIGINT);
+		setHandler(countBlockedSignal,SIGALRM);
+		signalmanager::alarm(3);
+		if (!startHelper(delayedReady)) {
+			return NOSIGNAL;
+		}
+		waited=waitInterrupted(NULL);
+		return (waited && ranOnceElsewhere(SIGALRM))?0:NOSIGNAL;
+
+	} else if (!charstring::compare(what,"blocked")) {
+
+		// the wait blocks the parent's Ctrl-C, which is lost, so only
+		// the alarm should end the wait
+		setHandler(recordSignal,SIGINT);
+		setHandler(countBlockedSignal,SIGALRM);
+		blocked.addSignal(SIGINT);
+		signalmanager::alarm(3);
+		if (!startHelper(delayedReady)) {
+			return NOSIGNAL;
+		}
+		waited=waitInterrupted(&blocked);
+		return (waited && ranOnceElsewhere(SIGALRM) && !gotsig)?
+								0:NOSIGNAL;
+
+	} else if (!charstring::compare(what,"busy")) {
+
+		// a wait while the helper waits should fail with EBUSY, and
+		// the alarm should end the helper's wait
+		setHandler(countBlockedSignal,SIGALRM);
+		signalmanager::alarm(2);
+		helper=startHelper(waitInHelper);
+		if (!helper || !waitForHelperWaiting()) {
+			return NOSIGNAL;
+		}
+
+		// The flag is set just before the helper's wait, so give the
+		// helper a moment to take it.  If this wait wins anyway, the
+		// helper's wait fails with EBUSY and the alarm ends this one.
+		// The helper is given up on after 10 seconds.
+		snooze::microsnooze(0,100000);
+		bool	busy=(!signalmanager::waitForSignals(NULL) &&
+					error::getErrorNumber()==EBUSY);
+		bool	ended=(WaitForSingleObject(helper,10000)==
+							WAIT_OBJECT_0);
+		return (busy && ended && helperwaited &&
+				ranOnceElsewhere(SIGALRM))?0:NOSIGNAL;
+
+	} else if (!charstring::compare(what,"getblocked")) {
+
+		// a raise and an alarm while blocked should both be pending
+		setHandler(countBlockedSignal,SIGFPE);
+		setHandler(countBlockedSignal,SIGALRM);
+		blocked.addSignal(SIGFPE);
+		blocked.addSignal(SIGALRM);
+		signalmanager::ignoreSignals(&blocked);
+		if (!signalmanager::getBlockedSignals(&pending) ||
+				pending.getSignalIsInSet(SIGFPE) ||
+				pending.getSignalIsInSet(SIGALRM)) {
+			return NOSIGNAL;
+		}
+		process::raiseSignal(SIGFPE);
+		signalmanager::alarm(1);
+		if (!waitForPendingAlarm() ||
+				!signalmanager::getBlockedSignals(&pending) ||
+				pending.getSignalIsInSet(SIGFPE)!=1 ||
+				pending.getSignalIsInSet(SIGALRM)!=1 ||
+				pending.getSignalIsInSet(SIGSEGV)) {
+			return NOSIGNAL;
+		}
+
+		// the unblock should run both, so none is pending
+		unblockAll();
+		return (crashcount==2 &&
+			signalmanager::getBlockedSignals(&pending) &&
+			!pending.getSignalIsInSet(SIGFPE) &&
+			!pending.getSignalIsInSet(SIGALRM))?0:NOSIGNAL;
+
+	#ifdef _MSC_VER
+	} else if (!charstring::compare(what,"throw")) {
+
+		// a throw out of the alarm handler that the wait runs should
+		// leave the wait with SIGALRM blocked again
+		setHandler(countAndThrow,SIGALRM);
+		ignoreOnly(SIGALRM);
+		signalmanager::alarm(1);
+		if (!waitForPendingAlarm()) {
+			return NOSIGNAL;
+		}
+		bool	caught=false;
+		try {
+			signalmanager::waitForSignals(NULL);
+		} catch (int) {
+			caught=true;
+		}
+		if (!caught || crashcount!=1) {
+			return NOSIGNAL;
+		}
+
+		// a later alarm should be held, and a later wait should run it
+		setHandler(recordSignal,SIGALRM);
+		signalmanager::alarm(1);
+		if (!waitForPendingAlarm() || gotsig) {
+			return NOSIGNAL;
+		}
+		waited=waitInterrupted(NULL);
+		return (waited && gotsig==SIGALRM)?0:NOSIGNAL;
+
+	} else if (!charstring::compare(what,"throw-crash")) {
+
+		// a throw out of the SIGFPE handler that the wait runs should
+		// leave the wait with SIGFPE blocked again
+		setHandler(countAndThrow,SIGFPE);
+		ignoreOnly(SIGFPE);
+		if (!process::raiseSignal(SIGFPE) || crashcount) {
+			return NOSIGNAL;
+		}
+		bool	caught=false;
+		try {
+			signalmanager::waitForSignals(NULL);
+		} catch (int) {
+			caught=true;
+		}
+		if (!caught || crashcount!=1) {
+			return NOSIGNAL;
+		}
+
+		// a later raise should be held, and a later wait should run it
+		setHandler(countBlockedSignal,SIGFPE);
+		if (!process::raiseSignal(SIGFPE) || crashcount!=1 ||
+				!signalmanager::getBlockedSignals(&pending) ||
+				pending.getSignalIsInSet(SIGFPE)!=1) {
+			return NOSIGNAL;
+		}
+		waited=waitInterrupted(NULL);
+		return (waited && crashcount==2 && crashgot==SIGFPE)?
+								0:NOSIGNAL;
+	#endif
+	}
+	return NOSIGNAL;
+}
+#endif
+
 // how often each handler ran, SIGINT first
 volatile int32_t	handled[2]={0,0};
 
@@ -1604,6 +1957,53 @@ int main(int argc, const char **argv) {
 			runChild(cmd.getString(),
 				"crash-blocked-nohandler-other",
 				0,true,0,3));
+		stdoutput.printf("\n");
+
+		stdoutput.printf("wait for signals...\n");
+		test("Ctrl-C ends the wait",
+			runChild(cmd.getString(),"wait-ctrlc",
+						SIGINT,true,0,0));
+		test("Ctrl-Break ends the wait",
+			runChild(cmd.getString(),"wait-ctrlbreak",
+						SIGTERM,true,0,0));
+		test("SIGSEGV sent ends the wait",
+			runChild(cmd.getString(),"wait-crashsend",
+						SIGSEGV,true,0,0));
+		test("SIGSEGV raised on another thread ends the wait",
+			runChild(cmd.getString(),"wait-crashthread",
+						0,true,0,0));
+		test("alarm ends the wait",
+			runChild(cmd.getString(),"wait-alarm",
+						0,true,0,0));
+		test("pending alarm runs at the wait",
+			runChild(cmd.getString(),"wait-pending-alarm",
+						0,true,0,0));
+		test("pending SIGFPE runs at the wait",
+			runChild(cmd.getString(),"wait-pending-crash",
+						0,true,0,0));
+		test("SIGFPE held by the wait runs at the restore",
+			runChild(cmd.getString(),"wait-restore",
+						0,true,0,0));
+		test("SIG_IGN Ctrl-C does not end the wait",
+			runChild(cmd.getString(),"wait-ignored",
+						SIGINT,true,0,0));
+		test("blocked Ctrl-C does not end the wait",
+			runChild(cmd.getString(),"wait-blocked",
+						SIGINT,true,0,0));
+		test("second wait fails with EBUSY",
+			runChild(cmd.getString(),"wait-busy",
+						0,true,0,0));
+		test("SIGFPE and alarm while blocked are pending",
+			runChild(cmd.getString(),"wait-getblocked",
+						0,true,0,0));
+		#ifdef _MSC_VER
+		test("throw from an alarm handler at the wait leaves it",
+			runChild(cmd.getString(),"wait-throw",
+						0,true,0,0));
+		test("throw from a SIGFPE handler at the wait leaves it",
+			runChild(cmd.getString(),"wait-throw-crash",
+						0,true,0,0));
+		#endif
 		#endif
 		stdoutput.printf("\n");
 
@@ -1722,6 +2122,10 @@ int main(int argc, const char **argv) {
 	} else if (!charstring::compare(mode,"crash-blocked-",14)) {
 
 		return crashBlockedMode(mode);
+
+	} else if (!charstring::compare(mode,"wait-",5)) {
+
+		return waitMode(mode);
 	#endif
 
 	} else if (!charstring::compare(mode,"signal0")) {

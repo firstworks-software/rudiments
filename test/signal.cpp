@@ -8,6 +8,7 @@
 #include <rudiments/process.h>
 #include <rudiments/sys.h>
 #include <rudiments/snooze.h>
+#include <rudiments/error.h>
 #include <rudiments/stdio.h>
 #include "test.cpp"
 
@@ -42,12 +43,9 @@ int main(int argc, const char **argv) {
 
 		char	*osname=sys::getOperatingSystemName();
 
-		// FIXME: it's not clear why this doesn't work on windows,
-		// signals generally do work...
 		// FIXME: this does actually work on syllable but there's
 		// some problem with the timer and it takes forever
-		if (!charstring::compare(osname,"Windows") ||
-			!charstring::compare(osname,"syllable")) {
+		if (!charstring::compare(osname,"syllable")) {
 			stdoutput.printf("	not supported\n\n");
 			delete[] osname;
 			return 0;
@@ -117,14 +115,21 @@ int main(int argc, const char **argv) {
 
 		#ifdef SIGALRM
 		// set an alarm
+		error::clearError();
 		signalmanager::alarm(5);
-		// snooze a sec, it appears that the actual alarm() system
-		// call can be asynchronous, or something, and interrupt the
-		// wait() below
-		snooze::macrosnooze(1);
-		//stdoutput.printf("waiting for sigalrm\n");
-		signalmanager::waitForSignals(&ignoreset);
-		test("SIGALRM",gotsigalrm);
+		// A build for Windows before 2000 has no alarm, and the wait
+		// below would never return.
+		if (error::getErrorNumber()==ENOSYS) {
+			stdoutput.printf("	SIGALRM: not supported\n");
+		} else {
+			// snooze a sec, it appears that the actual alarm()
+			// system call can be asynchronous, or something, and
+			// interrupt the wait() below
+			snooze::macrosnooze(1);
+			//stdoutput.printf("waiting for sigalrm\n");
+			signalmanager::waitForSignals(&ignoreset);
+			test("SIGALRM",gotsigalrm);
+		}
 		#endif
 
 		delete[] osname;

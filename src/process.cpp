@@ -1138,9 +1138,10 @@ bool process::raiseSignal(int32_t signum) {
 				{
 				// The exception is continuable, so this call
 				// returns when the handler returns.  While
-				// signalmanager::ignoreSignals() blocks the
-				// signal, it returns at once, and the call that
-				// unblocks the signal runs the handler.  In a
+				// signalmanager::ignoreSignals() or
+				// waitForSignals() blocks the signal, it
+				// returns at once, and the call that unblocks
+				// the signal runs the handler.  In a
 				// build with the Microsoft compiler, if the
 				// signal's handler already runs on this
 				// thread, then it returns at once, and the

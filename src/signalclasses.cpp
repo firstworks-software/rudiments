@@ -80,6 +80,14 @@ class signalhandlerprivate {
 							int32_t sig,
 							crashstate *st);
 		#endif
+		#if defined(RUDIMENTS_HAVE_SETCONSOLECTRLHANDLER) || \
+			defined(RUDIMENTS_HAVE_SETUNHANDLEDEXCEPTIONFILTER)
+			static HANDLE	_waitevent;
+			static LONG	_waiting;
+			static void	_wakeWaiter();
+			static bool	_waitForSignals(signalset *mask,
+							signalset *saved);
+		#endif
 };
 
 // signalset methods
@@ -325,6 +333,62 @@ int32_t signalset::getSignalIsInSet(int32_t signum) {
 	#endif
 }
 
+#if defined(RUDIMENTS_HAVE_SETCONSOLECTRLHANDLER) || \
+	defined(RUDIMENTS_HAVE_SETUNHANDLEDEXCEPTIONFILTER)
+HANDLE	signalhandlerprivate::_waitevent=NULL;
+LONG	signalhandlerprivate::_waiting=0;
+
+void signalhandlerprivate::_wakeWaiter() {
+
+	// The event only goes from NULL to a real one, so a read of it needs
+	// no lock.  This can run on the thread of a fault that continues after
+	// the handler, so keep the last error.
+	HANDLE	e=_waitevent;
+	if (e) {
+		DWORD	err=GetLastError();
+		SetEvent(e);
+		SetLastError(err);
+	}
+}
+
+bool signalhandlerprivate::_waitForSignals(signalset *mask, signalset *saved) {
+
+	// Arm the wait before the mask is applied, so that a handler that the
+	// mask delivers on this thread wakes it.  A handler that ran with no
+	// waiter left the event set.  Let the next wait run only after the
+	// restore, or it could change the mask in the middle of it.
+	bool	result=false;
+	#ifdef _MSC_VER
+		// Restore the mask, and let the next wait run, even if a
+		// handler that runs on this thread leaves by an unwind.  A
+		// function with a __try can hold no C++ objects.
+		__try {
+			ResetEvent(_waitevent);
+			if (signalmanager::ignoreSignals(mask)) {
+				result=(WaitForSingleObject(
+						_waitevent,INFINITE)==
+						WAIT_OBJECT_0);
+			}
+		} __finally {
+			__try {
+				signalmanager::ignoreSignals(saved);
+			} __finally {
+				InterlockedExchange(&_waiting,0);
+			}
+		}
+	#else
+		ResetEvent(_waitevent);
+		if (signalmanager::ignoreSignals(mask)) {
+			result=(WaitForSingleObject(_waitevent,INFINITE)==
+							WAIT_OBJECT_0);
+		}
+		signalmanager::ignoreSignals(saved);
+		InterlockedExchange(&_waiting,0);
+	#endif
+	return result;
+}
+#endif
+
 #ifdef RUDIMENTS_HAVE_CREATETIMERQUEUETIMER
 HANDLE			signalhandlerprivate::_timer=INVALID_HANDLE_VALUE;
 void			(*signalhandlerprivate::_alarmhandler)(int32_t)=NULL;
@@ -335,8 +399,9 @@ VOID signalhandlerprivate::_alarmHandler(PVOID parameter,
 						BOOLEAN timerorwaitfired) {
 
 	// While SIGALRM is blocked, the alarm stays pending, and the
-	// ignoreSignals() call that unblocks it delivers it.  Each side takes
-	// the pending flag with InterlockedExchange, so only one delivers it.
+	// ignoreSignals() or waitForSignals() call that unblocks it delivers
+	// it.  Each side takes the pending flag with InterlockedExchange, so
+	// only one delivers it.
 	InterlockedExchange(&_alarmpending,1);
 	if (_alarmblocked) {
 		return;
@@ -364,6 +429,7 @@ void signalhandlerprivate::_alarmAction() {
 	}
 
 	handler(SIGALRM);
+	_wakeWaiter();
 }
 #endif
 
@@ -396,18 +462,9 @@ bool signalmanager::ignoreSignals(signalset *sset) {
 		defined(RUDIMENTS_HAVE_SETUNHANDLEDEXCEPTIONFILTER)
 		#ifdef RUDIMENTS_HAVE_CREATETIMERQUEUETIMER
 			// block or unblock SIGALRM
-			if (sset->getSignalIsInSet(SIGALRM)) {
-				InterlockedExchange(
-					&signalhandlerprivate::_alarmblocked,1);
-			} else {
-				InterlockedExchange(
-					&signalhandlerprivate::_alarmblocked,0);
-				if (InterlockedExchange(
-					&signalhandlerprivate::_alarmpending,
-					0)) {
-					signalhandlerprivate::_alarmAction();
-				}
-			}
+			InterlockedExchange(
+				&signalhandlerprivate::_alarmblocked,
+				sset->getSignalIsInSet(SIGALRM)!=0);
 		#endif
 		#if defined(RUDIMENTS_HAVE_SETUNHANDLEDEXCEPTIONFILTER)
 			// block or unblock the crash signals
@@ -441,6 +498,18 @@ bool signalmanager::ignoreSignals(signalset *sset) {
 				signalhandlerprivate::_ctrlblocked[SIGTERM]) {
 				result=signalhandlerprivate::
 						_installCtrlHandler();
+			}
+		#endif
+
+		// Set the whole mask before anything is delivered, as on Unix,
+		// so that a handler runs with the new mask.
+		#ifdef RUDIMENTS_HAVE_CREATETIMERQUEUETIMER
+			// deliver the pending alarm
+			if (!signalhandlerprivate::_alarmblocked &&
+				InterlockedExchange(
+					&signalhandlerprivate::_alarmpending,
+					0)) {
+				signalhandlerprivate::_alarmAction();
 			}
 		#endif
 		#if defined(RUDIMENTS_HAVE_SETUNHANDLEDEXCEPTIONFILTER)
@@ -490,8 +559,70 @@ bool signalmanager::waitForSignals(signalset *sset) {
 			sigsuspend(&sset->pvt->_sigset);
 		}
 		return error::getErrorNumber()==EINTR;
+	#elif defined(RUDIMENTS_HAVE_SETCONSOLECTRLHANDLER) || \
+		defined(RUDIMENTS_HAVE_SETUNHANDLEDEXCEPTIONFILTER)
+
+		// The mask is process-wide, and a wait sets it and restores it,
+		// so one thread waits at a time.
+		if (InterlockedExchange(&signalhandlerprivate::_waiting,1)) {
+			error::setErrorNumber(EBUSY);
+			return false;
+		}
+
+		// create the event that the handlers set
+		if (!signalhandlerprivate::_waitevent) {
+			signalhandlerprivate::_waitevent=
+					CreateEvent(NULL,FALSE,FALSE,NULL);
+			if (!signalhandlerprivate::_waitevent) {
+				InterlockedExchange(
+					&signalhandlerprivate::_waiting,0);
+				error::setErrorNumber(EAGAIN);
+				return false;
+			}
+		}
+
+		// save the current mask
+		signalset	saved;
+		#if defined(RUDIMENTS_HAVE_SETCONSOLECTRLHANDLER)
+			if (signalhandlerprivate::_ctrlblocked[SIGINT]) {
+				saved.addSignal(SIGINT);
+			}
+			if (signalhandlerprivate::_ctrlblocked[SIGTERM]) {
+				saved.addSignal(SIGTERM);
+			}
+		#endif
+		#ifdef RUDIMENTS_HAVE_CREATETIMERQUEUETIMER
+			if (signalhandlerprivate::_alarmblocked) {
+				saved.addSignal(SIGALRM);
+			}
+		#endif
+		#if defined(RUDIMENTS_HAVE_SETUNHANDLEDEXCEPTIONFILTER)
+			if (signalhandlerprivate::_crashblocked[SIGABRT]) {
+				saved.addSignal(SIGABRT);
+			}
+			if (signalhandlerprivate::_crashblocked[SIGFPE]) {
+				saved.addSignal(SIGFPE);
+			}
+			if (signalhandlerprivate::_crashblocked[SIGILL]) {
+				saved.addSignal(SIGILL);
+			}
+			if (signalhandlerprivate::_crashblocked[SIGSEGV]) {
+				saved.addSignal(SIGSEGV);
+			}
+		#endif
+
+		// wait with the mask, then restore the saved one
+		signalset	none;
+		if (!signalhandlerprivate::_waitForSignals(
+						(sset)?sset:&none,&saved)) {
+			return false;
+		}
+
+		// Set this after the restore, as the handlers that it runs can
+		// change it.
+		error::setErrorNumber(EINTR);
+		return true;
 	#else
-		// see sendSignal above...
 		RUDIMENTS_SET_ENOSYS
 		return false;
 	#endif
@@ -506,8 +637,40 @@ bool signalmanager::getBlockedSignals(signalset *sset) {
 		} while (result==-1 && error::getErrorNumber()==EINTR &&
 						!process::getShutDownFlag());
 		return !result;
+	#elif defined(RUDIMENTS_HAVE_SETCONSOLECTRLHANDLER) || \
+		defined(RUDIMENTS_HAVE_SETUNHANDLEDEXCEPTIONFILTER)
+
+		// A blocked Ctrl-C or Ctrl-Break is dropped, so it is never
+		// pending.
+		sset->removeAllSignals();
+		#ifdef RUDIMENTS_HAVE_CREATETIMERQUEUETIMER
+			// _alarmHandler sets the pending flag for a moment even
+			// while SIGALRM is unblocked.
+			if (signalhandlerprivate::_alarmblocked &&
+				signalhandlerprivate::_alarmpending) {
+				sset->addSignal(SIGALRM);
+			}
+		#endif
+		#if defined(RUDIMENTS_HAVE_SETUNHANDLEDEXCEPTIONFILTER)
+			if (signalhandlerprivate::_crashblocked[SIGABRT] &&
+				signalhandlerprivate::_crashpending[SIGABRT]) {
+				sset->addSignal(SIGABRT);
+			}
+			if (signalhandlerprivate::_crashblocked[SIGFPE] &&
+				signalhandlerprivate::_crashpending[SIGFPE]) {
+				sset->addSignal(SIGFPE);
+			}
+			if (signalhandlerprivate::_crashblocked[SIGILL] &&
+				signalhandlerprivate::_crashpending[SIGILL]) {
+				sset->addSignal(SIGILL);
+			}
+			if (signalhandlerprivate::_crashblocked[SIGSEGV] &&
+				signalhandlerprivate::_crashpending[SIGSEGV]) {
+				sset->addSignal(SIGSEGV);
+			}
+		#endif
+		return true;
 	#else
-		// see sendSignal above...
 		RUDIMENTS_SET_ENOSYS
 		return false;
 	#endif
@@ -600,6 +763,7 @@ BOOL WINAPI signalhandlerprivate::_ctrlHandler(DWORD ctrltype) {
 	}
 
 	handler(sig);
+	_wakeWaiter();
 	return TRUE;
 }
 
@@ -654,10 +818,10 @@ void signalhandlerprivate::_installCrashFilter() {
 
 void signalhandlerprivate::_crashDeliver(int32_t sig) {
 
-	// A raise runs the handler on this thread before ignoreSignals()
-	// returns, as on Unix, or ends the process if there is no handler.
-	// Each side takes the pending flag with InterlockedExchange, so only
-	// one delivers it.
+	// A raise runs the handler on this thread before ignoreSignals() or
+	// waitForSignals() returns, as on Unix, or ends the process if there
+	// is no handler.  Each side takes the pending flag with
+	// InterlockedExchange, so only one delivers it.
 	if (!_crashblocked[sig] && InterlockedExchange(&_crashpending[sig],0)) {
 		process::raiseSignal(sig);
 	}
@@ -715,10 +879,11 @@ LONG signalhandlerprivate::_crashDispatch(EXCEPTION_POINTERS *ei,
 			record->ExceptionInformation[0]==CRASHRAISEDMARKER);
 
 	// While the signal is blocked, a raise or a send of it stays pending,
-	// and the ignoreSignals() call that unblocks it runs the handler.  Set
-	// the flag before the second check, as _alarmHandler does, so that
-	// either that call or this one delivers it.  A real fault or a C++
-	// throw of a blocked signal ends the process.
+	// and the ignoreSignals() or waitForSignals() call that unblocks it
+	// runs the handler.  Set the flag before the second check, as
+	// _alarmHandler does, so that either that call or this one delivers
+	// it.  A real fault or a C++ throw of a blocked signal ends the
+	// process.
 	if (_crashblocked[sig]) {
 		if (!raised) {
 			return EXCEPTION_CONTINUE_SEARCH;
@@ -777,6 +942,7 @@ LONG signalhandlerprivate::_crashDispatch(EXCEPTION_POINTERS *ei,
 		st.pending=false;
 		_crashCall(handler,sig,&st);
 	} while (st.pending);
+	_wakeWaiter();
 	return EXCEPTION_CONTINUE_EXECUTION;
 }
 
