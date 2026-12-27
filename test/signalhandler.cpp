@@ -20,6 +20,10 @@
 // the child creates this file once its handler is set
 #define READYFILE	"signalhandlerready"
 
+// the child creates this file to show that it got past a point, and the
+// parent removes it
+#define MARKFILE	"signalhandlermark"
+
 // the exit code of a child that no signal ended
 #define NOSIGNAL	99
 
@@ -32,6 +36,7 @@
 	#define SEGVEXIT	((int32_t)0xC0000005)
 	#define FPEEXIT		((int32_t)0xC0000094)
 	#define ILLEXIT		((int32_t)0xC000001D)
+	#define ABRTEXIT	((int32_t)0xE06D7363)
 #endif
 
 // the signal that the handler got
@@ -56,6 +61,9 @@ void handleCrashSignal(int32_t sig) {
 // the last signal that countCrashSignal got, and how often it ran
 volatile int32_t	crashgot=0;
 volatile int32_t	crashcount=0;
+
+// whether every raise that a handler made returned true
+volatile bool		nestedok=true;
 
 // a crash handler that returns, which runs once for a raised or sent signal
 void countCrashSignal(int32_t sig) {
@@ -152,6 +160,9 @@ bool runChild(const char *cmd,
 		if (killedby==SIGILL) {
 			return (status==ILLEXIT);
 		}
+		if (killedby==SIGABRT) {
+			return (status==ABRTEXIT);
+		}
 		return (status==exitstatus);
 	#else
 		if (killedby) {
@@ -180,8 +191,21 @@ bool runRaiseChild(const char *cmd, const char *mode, int32_t killedby) {
 	return (result && parentgot==before);
 }
 
+// A child that makes the mark file must also end as the mode expects.
+bool runMarkChild(const char *cmd, const char *mode, int32_t killedby) {
+	file::remove(MARKFILE);
+	bool	result=runChild(cmd,mode,0,true,killedby,0);
+	bool	marked=file::exists(MARKFILE);
+	file::remove(MARKFILE);
+	return (result && marked);
+}
+
 void createReadyFile() {
 	file::createFile(READYFILE,permissions::parsePermString("rw-------"));
+}
+
+void createMarkFile() {
+	file::createFile(MARKFILE,permissions::parsePermString("rw-------"));
 }
 
 void waitForSignal() {
@@ -430,10 +454,268 @@ int32_t crashSignalMode(const char *mode) {
 	return NOSIGNAL;
 }
 
-// how often each handler ran, SIGINT first, and whether every raise
-// that a handler made returned true
+// the signal that faultInHandler makes a fault of
+volatile int32_t	faultsig=0;
+
+// raise SIGSEGV, whose handler should run at once
+void raiseSegvFromHandler(int32_t sig) {
+	if (!process::raiseSignal(SIGSEGV)) {
+		nestedok=false;
+	}
+	if (crashcount!=1) {
+		nestedok=false;
+	}
+}
+
+// count the signal, then raise it once more, which waits for this handler
+// to return
+void raiseSameFromHandler(int32_t sig) {
+	crashcount++;
+	if (crashcount==1) {
+		if (!process::raiseSignal(sig) || crashcount!=1) {
+			nestedok=false;
+		}
+	}
+}
+
+// count the signal, then raise the next one down: SIGFPE, SIGILL, SIGSEGV
+void raiseNextFromHandler(int32_t sig) {
+	crashcount++;
+	int32_t	next=0;
+	if (sig==SIGFPE) {
+		next=SIGILL;
+	} else if (sig==SIGILL) {
+		next=SIGSEGV;
+	}
+	if (next && !process::raiseSignal(next)) {
+		nestedok=false;
+	}
+}
+
+// make a fault of another signal
+void faultInHandler(int32_t sig) {
+	fault(faultsig);
+}
+
+// make a fault of the same signal
+void faultSameInHandler(int32_t sig) {
+	fault(sig);
+}
+
+// make the signal end the process, raise it, then mark that the raise
+// returned
+void raiseDefaultAndMark(int32_t sig) {
+	setHandler((void(*)(int32_t))SIG_DFL,sig);
+	process::raiseSignal(sig);
+	createMarkFile();
+}
+
+// throw and catch inside the handler
+#ifdef _MSC_VER
+	// this program is built without /EHsc, which is enough for a catch in
+	// the function that throws
+	#pragma warning(disable:4530)
+#endif
+void throwAndCatch(int32_t sig) {
+	try {
+		throw 1;
+	} catch (int) {
+		crashcount++;
+	}
+}
+
+#ifdef _WIN32
+// throw out of the handler on the first run, end the process on the second
+void throwOnce(int32_t sig) {
+	crashcount++;
+	if (crashcount==1) {
+		throw 1;
+	}
+	process::exitImmediately(sig);
+}
+#endif
+
+#ifdef _WIN32
+// the handlers of a faultnested or faultmiddle mode: each raises the next
+// signal, SIGSEGV then SIGFPE then SIGILL, and the last makes a real fault
+volatile int32_t	nestedruns[3]={0,0,0};
+volatile int32_t	nestedlast=0;
+volatile int32_t	nestedfault=0;
+
+int32_t nestedIndex(int32_t sig) {
+	return (sig==SIGSEGV)?0:((sig==SIGFPE)?1:2);
+}
+
+int32_t nestedNext(int32_t sig) {
+	return (sig==SIGSEGV)?SIGFPE:((sig==SIGFPE)?SIGILL:SIGSEGV);
+}
+
+// end this process with NOSIGNAL if the handler runs a second time
+void faultNestedHandler(int32_t sig) {
+	nestedruns[nestedIndex(sig)]++;
+	if (nestedruns[nestedIndex(sig)]>1) {
+		process::exitImmediately(NOSIGNAL);
+	}
+	if (sig==nestedlast) {
+		fault(nestedfault);
+	} else {
+		process::raiseSignal(nestedNext(sig));
+	}
+}
+
+// set the handler of each signal that the chain from first to last uses
+void setNestedChain(int32_t first, int32_t last, int32_t fltsig) {
+	nestedlast=last;
+	nestedfault=fltsig;
+	int32_t	sig=first;
+	while (true) {
+		setHandler(faultNestedHandler,sig);
+		if (sig==last) {
+			break;
+		}
+		sig=nestedNext(sig);
+	}
+}
+#endif
+
+#ifdef _MSC_VER
+// make a fault that the handler's own __try catches
+void faultInOwnTry(int32_t sig) {
+	__try {
+		fault(SIGSEGV);
+	} __except(EXCEPTION_EXECUTE_HANDLER) {
+		crashcount++;
+	}
+}
+#endif
+
+// The child of a crash-nested-* mode.  A handler of one crash signal makes
+// another crash, then the mode checks what ran.  Returns the exit code,
+// which is 0 when the crash had the effect that the mode expects, and
+// NOSIGNAL if it did not.  A mode that expects the crash to end the process
+// returns NOSIGNAL if it did not.
+int32_t crashNestedMode(const char *mode) {
+
+	const char	*what=mode+13;
+	int32_t		sig=modeSignal(mode);
+	void		(*dfl)(int32_t)=(void(*)(int32_t))SIG_DFL;
+	bool		raised=false;
+
+	if (!charstring::compare(what,"other")) {
+
+		// the SIGSEGV handler should have run when the raise returns
+		setHandler(raiseSegvFromHandler,SIGFPE);
+		setHandler(countCrashSignal,SIGSEGV);
+		raised=process::raiseSignal(SIGFPE);
+		return (raised && nestedok && crashgot==SIGSEGV &&
+						crashcount==1)?0:NOSIGNAL;
+
+	} else if (!charstring::compare(what,"same-",5)) {
+
+		// the handler should have run twice when the raise returns
+		setHandler(raiseSameFromHandler,sig);
+		raised=process::raiseSignal(sig);
+		return (raised && nestedok && crashcount==2)?0:NOSIGNAL;
+
+	} else if (!charstring::compare(what,"fault-",6)) {
+
+		// the handler of the fault should end this process with the
+		// signal as the exit code
+		int32_t	other=(sig==SIGSEGV)?SIGFPE:SIGSEGV;
+		faultsig=sig;
+		setHandler(faultInHandler,other);
+		setHandler(handleCrashSignal,sig);
+		process::raiseSignal(other);
+		return NOSIGNAL;
+
+	} else if (!charstring::compare(what,"twolevels")) {
+
+		// all three handlers should have run when the raise returns
+		setHandler(raiseNextFromHandler,SIGFPE);
+		setHandler(raiseNextFromHandler,SIGILL);
+		setHandler(raiseNextFromHandler,SIGSEGV);
+		raised=process::raiseSignal(SIGFPE);
+		return (raised && nestedok && crashcount==3)?0:NOSIGNAL;
+
+	} else if (!charstring::compare(what,"default-",8)) {
+
+		// the raise in the handler should return, then the signal
+		// should end this process
+		setHandler(raiseDefaultAndMark,sig);
+		process::raiseSignal(sig);
+		return NOSIGNAL;
+
+	} else if (!charstring::compare(what,"otherdefault")) {
+
+		// the raise in the handler should end this process
+		setHandler(dfl,SIGSEGV);
+		setHandler(raiseSegvFromHandler,SIGFPE);
+		process::raiseSignal(SIGFPE);
+		return NOSIGNAL;
+
+	} else if (!charstring::compare(what,"catch")) {
+
+		// the handler catches its own throw, so no other handler runs
+		setHandler(throwAndCatch,SIGSEGV);
+		setHandler(recordOtherSignal,SIGABRT);
+		raised=process::raiseSignal(SIGSEGV);
+		return (raised && crashcount==1 && !gotother)?0:NOSIGNAL;
+
+	#ifdef _WIN32
+	} else if (!charstring::compare(what,"throwabrt")) {
+
+		// the handler should run again, and end this process with
+		// exit code SIGABRT
+		setHandler(throwOnce,SIGABRT);
+		fault(SIGABRT);
+		return NOSIGNAL;
+
+	} else if (!charstring::compare(what,"faultsame-",10)) {
+
+		// the fault in the handler should end this process
+		setHandler(faultSameInHandler,sig);
+		fault(sig);
+		return NOSIGNAL;
+
+	} else if (!charstring::compare(what,"faultnested2-",13)) {
+
+		// the fault in the inner handler should end this process
+		setNestedChain(nestedNext(nestedNext(sig)),sig,sig);
+		process::raiseSignal(nestedNext(nestedNext(sig)));
+		return NOSIGNAL;
+
+	} else if (!charstring::compare(what,"faultnested3-",13)) {
+
+		// the fault in the innermost handler should end this process
+		setNestedChain(nestedNext(sig),sig,sig);
+		process::raiseSignal(nestedNext(sig));
+		return NOSIGNAL;
+
+	} else if (!charstring::compare(what,"faultmiddle3")) {
+
+		// the fault of the middle signal, in the innermost handler,
+		// should end this process
+		setNestedChain(SIGFPE,SIGSEGV,SIGILL);
+		process::raiseSignal(SIGFPE);
+		return NOSIGNAL;
+	#endif
+
+	#ifdef _MSC_VER
+	} else if (!charstring::compare(what,"seh")) {
+
+		// the handler's own __try should catch the fault, so no other
+		// handler runs
+		setHandler(faultInOwnTry,SIGFPE);
+		setHandler(recordOtherSignal,SIGSEGV);
+		raised=process::raiseSignal(SIGFPE);
+		return (raised && crashcount==1 && !gotother)?0:NOSIGNAL;
+	#endif
+	}
+	return NOSIGNAL;
+}
+
+// how often each handler ran, SIGINT first
 volatile int32_t	handled[2]={0,0};
-volatile bool		nestedok=true;
 
 int32_t handledIndex(int32_t sig) {
 	return (sig==SIGINT)?0:1;
@@ -813,6 +1095,106 @@ int main(int argc, const char **argv) {
 						SIGABRT,true,0,0));
 		stdoutput.printf("\n");
 
+		stdoutput.printf("crash in a crash handler...\n");
+		test("SIGFPE handler raises SIGSEGV",
+			runChild(cmd.getString(),"crash-nested-other",
+						0,true,0,0));
+		test("SIGSEGV handler raises SIGSEGV",
+			runChild(cmd.getString(),"crash-nested-same-segv",
+						0,true,0,0));
+		test("SIGFPE handler raises SIGFPE",
+			runChild(cmd.getString(),"crash-nested-same-fpe",
+						0,true,0,0));
+		test("SIGILL handler raises SIGILL",
+			runChild(cmd.getString(),"crash-nested-same-ill",
+						0,true,0,0));
+		test("SIGABRT handler raises SIGABRT",
+			runChild(cmd.getString(),"crash-nested-same-abrt",
+						0,true,0,0));
+		test("SIGFPE handler faults SIGSEGV",
+			runChild(cmd.getString(),"crash-nested-fault-segv",
+						0,true,0,SIGSEGV));
+		test("SIGSEGV handler faults SIGFPE",
+			runChild(cmd.getString(),"crash-nested-fault-fpe",
+						0,true,0,SIGFPE));
+		test("SIGSEGV handler faults SIGILL",
+			runChild(cmd.getString(),"crash-nested-fault-ill",
+						0,true,0,SIGILL));
+		test("SIGSEGV handler faults SIGABRT",
+			runChild(cmd.getString(),"crash-nested-fault-abrt",
+						0,true,0,SIGABRT));
+		test("SIGFPE, SIGILL, SIGSEGV handlers raise in turn",
+			runChild(cmd.getString(),"crash-nested-twolevels",
+						0,true,0,0));
+		test("SIGSEGV handler sets SIG_DFL and raises",
+			runMarkChild(cmd.getString(),
+				"crash-nested-default-segv",
+				SIGSEGV));
+		test("SIGFPE handler sets SIG_DFL and raises",
+			runMarkChild(cmd.getString(),"crash-nested-default-fpe",
+						SIGFPE));
+		test("SIGILL handler sets SIG_DFL and raises",
+			runMarkChild(cmd.getString(),"crash-nested-default-ill",
+						SIGILL));
+		test("SIGABRT handler sets SIG_DFL and raises",
+			runMarkChild(cmd.getString(),
+				"crash-nested-default-abrt",
+				SIGABRT));
+		test("SIGFPE handler raises SIGSEGV, SIG_DFL",
+			runChild(cmd.getString(),"crash-nested-otherdefault",
+						0,true,SIGSEGV,0));
+		test("SIGSEGV handler catches its throw",
+			runChild(cmd.getString(),"crash-nested-catch",
+						0,true,0,0));
+		#ifdef _WIN32
+		test("SIGABRT handler throws",
+			runChild(cmd.getString(),"crash-nested-throwabrt",
+						0,true,0,SIGABRT));
+		test("SIGSEGV handler faults SIGSEGV",
+			runChild(cmd.getString(),"crash-nested-faultsame-segv",
+						0,true,SIGSEGV,0));
+		test("SIGFPE handler faults SIGFPE",
+			runChild(cmd.getString(),"crash-nested-faultsame-fpe",
+						0,true,SIGFPE,0));
+		test("SIGILL handler faults SIGILL",
+			runChild(cmd.getString(),"crash-nested-faultsame-ill",
+						0,true,SIGILL,0));
+		test("nested, SIGSEGV handler faults SIGSEGV",
+			runChild(cmd.getString(),
+				"crash-nested-faultnested2-segv",
+				0,true,SIGSEGV,0));
+		test("nested, SIGFPE handler faults SIGFPE",
+			runChild(cmd.getString(),
+				"crash-nested-faultnested2-fpe",
+				0,true,SIGFPE,0));
+		test("nested, SIGILL handler faults SIGILL",
+			runChild(cmd.getString(),
+				"crash-nested-faultnested2-ill",
+				0,true,SIGILL,0));
+		test("three deep, SIGSEGV handler faults SIGSEGV",
+			runChild(cmd.getString(),
+				"crash-nested-faultnested3-segv",
+				0,true,SIGSEGV,0));
+		test("three deep, SIGFPE handler faults SIGFPE",
+			runChild(cmd.getString(),
+				"crash-nested-faultnested3-fpe",
+				0,true,SIGFPE,0));
+		test("three deep, SIGILL handler faults SIGILL",
+			runChild(cmd.getString(),
+				"crash-nested-faultnested3-ill",
+				0,true,SIGILL,0));
+		test("three deep, SIGSEGV handler faults SIGILL",
+			runChild(cmd.getString(),
+				"crash-nested-faultmiddle3",
+				0,true,SIGILL,0));
+		#endif
+		#ifdef _MSC_VER
+		test("SIGFPE handler catches its fault",
+			runChild(cmd.getString(),"crash-nested-seh",
+						0,true,0,0));
+		#endif
+		stdoutput.printf("\n");
+
 		// A raise reaches only the caller, so the parent must get no
 		// signal and survive.  Set handlers that record one, which on
 		// Windows also enables Ctrl-C in the parent.
@@ -915,6 +1297,10 @@ int main(int argc, const char **argv) {
 			!charstring::compare(mode,"crashsend",9)) {
 
 		return crashSignalMode(mode);
+
+	} else if (!charstring::compare(mode,"crash-nested-",13)) {
+
+		return crashNestedMode(mode);
 
 	} else if (!charstring::compare(mode,"signal0")) {
 

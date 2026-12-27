@@ -668,6 +668,10 @@ static bool raiseCtrlEvent(DWORD event) {
 	return true;
 }
 
+// The crash filter in signalclasses.cpp tells a raise from a real fault by
+// this value on the exception.  It must match the one there.
+#define CRASHRAISEDMARKER	0x72756469
+
 static DWORD crashException(int32_t signum) {
 
 	// The crash filter in signalclasses.cpp must map each of these codes
@@ -706,10 +710,12 @@ static bool sendCrashException(pid_t processid, DWORD code) {
 		return false;
 	}
 
-	// build a continuable exception record
+	// build a continuable exception record, marked as a raise
 	EXCEPTION_RECORD	record;
 	bytestring::zero(&record,sizeof(record));
 	record.ExceptionCode=code;
+	record.NumberParameters=1;
+	record.ExceptionInformation[0]=CRASHRAISEDMARKER;
 
 	// RtlRaiseException writes the exception address into the record, so
 	// the copy in the target must be writable.
@@ -1123,10 +1129,23 @@ bool process::raiseSignal(int32_t signum) {
 			case SIGFPE:
 			case SIGILL:
 			case SIGSEGV:
+				{
 				// The exception is continuable, so this call
-				// returns when the handler returns.
-				RaiseException(crashException(signum),0,0,NULL);
+				// returns when the handler returns.  In a
+				// build with the Microsoft compiler, if the
+				// signal's handler already runs on this
+				// thread, then it returns at once, and the
+				// handler runs again after it returns.  The
+				// record's own array has the argument type
+				// that RaiseException takes in old and new
+				// headers alike.
+				EXCEPTION_RECORD	record;
+				record.ExceptionInformation[0]=
+							CRASHRAISEDMARKER;
+				RaiseException(crashException(signum),0,1,
+						record.ExceptionInformation);
 				return true;
+				}
 		}
 		return false;
 	#elif defined(RUDIMENTS_HAVE_RAISE)

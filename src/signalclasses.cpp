@@ -58,11 +58,22 @@ class signalhandlerprivate {
 			static void	_alarmAction();
 		#endif
 		#if defined(RUDIMENTS_HAVE_SETUNHANDLEDEXCEPTIONFILTER)
+			struct crashstate {
+				int32_t			sig;
+				volatile bool		pending;
+				struct crashstate	*outer;
+			};
 			static void	(*_crashhandler[NSIG])(int32_t);
 			static bool	_crashblocked[NSIG];
+			static DWORD	_crashtls;
 			static int32_t	_crashSignal(DWORD code);
 			static LONG WINAPI	_crashFilter(
 						struct _EXCEPTION_POINTERS *ei);
+			static LONG	_crashDispatch(EXCEPTION_POINTERS *ei,
+							crashstate *outer);
+			static void	_crashCall(void (*handler)(int32_t),
+							int32_t sig,
+							crashstate *st);
 		#endif
 };
 
@@ -579,8 +590,13 @@ bool signalhandlerprivate::_installCtrlHandler() {
 #endif
 
 #if defined(RUDIMENTS_HAVE_SETUNHANDLEDEXCEPTIONFILTER)
+// process::raiseSignal() and process::sendSignal() put this value on the
+// exceptions that they raise.  It must match the one in process.cpp.
+#define CRASHRAISEDMARKER	0x72756469
+
 void	(*signalhandlerprivate::_crashhandler[NSIG])(int32_t)={NULL};
 bool	signalhandlerprivate::_crashblocked[NSIG]={false};
+DWORD	signalhandlerprivate::_crashtls=TLS_OUT_OF_INDEXES;
 
 int32_t signalhandlerprivate::_crashSignal(DWORD code) {
 	switch (code) {
@@ -613,28 +629,103 @@ int32_t signalhandlerprivate::_crashSignal(DWORD code) {
 
 LONG WINAPI signalhandlerprivate::_crashFilter(
 					struct _EXCEPTION_POINTERS *ei) {
+	return _crashDispatch(ei,NULL);
+}
+
+LONG signalhandlerprivate::_crashDispatch(EXCEPTION_POINTERS *ei,
+						crashstate *outer) {
 
 	// abort() and raise() go through the CRT, which ends the process
 	// with exit code 3, so a SIGABRT handler is only reached by an
 	// uncaught C++ throw, or by process::raiseSignal() or
 	// process::sendSignal(), which raise the same exception code.
-	int32_t	sig=_crashSignal(ei->ExceptionRecord->ExceptionCode);
+	EXCEPTION_RECORD	*record=ei->ExceptionRecord;
+	int32_t	sig=_crashSignal(record->ExceptionCode);
 	if (!sig || _crashblocked[sig]) {
 		return EXCEPTION_CONTINUE_SEARCH;
 	}
-	void	(*handler)(int32_t)=_crashhandler[sig];
 
-	// With no handler, pass the exception on, so that Windows ends the
-	// process with the exception code.  A crash signal cannot be
-	// ignored, so SIG_IGN acts as SIG_DFL.
-	if (!handler ||
-		handler==(void(*)(int32_t))SIG_DFL ||
-		handler==(void(*)(int32_t))SIG_IGN) {
-		return EXCEPTION_CONTINUE_SEARCH;
+	// tell a raise from a real fault
+	bool	raised=(record->NumberParameters==1 &&
+			record->ExceptionInformation[0]==CRASHRAISEDMARKER);
+
+	// The filter of each outer frame also sees a fault that an inner
+	// frame passes on, so start from the innermost handler on this thread.
+	// TlsGetValue clears the last error, so keep it.
+	if (_crashtls!=TLS_OUT_OF_INDEXES) {
+		DWORD	err=GetLastError();
+		crashstate	*inner=(crashstate *)TlsGetValue(_crashtls);
+		SetLastError(err);
+		if (inner) {
+			outer=inner;
+		}
 	}
 
-	handler(sig);
+	// While the signal's handler runs on this thread, a raise of the
+	// signal waits until the handler returns, and a real fault of it
+	// ends the process, as on Unix.  A C++ throw is never held back,
+	// as abort() unblocks SIGABRT on Unix.
+	for (crashstate *s=outer; s; s=s->outer) {
+		if (s->sig==sig && (sig!=SIGABRT || raised)) {
+			if (raised) {
+				s->pending=true;
+				return EXCEPTION_CONTINUE_EXECUTION;
+			}
+			return EXCEPTION_CONTINUE_SEARCH;
+		}
+	}
+
+	// run the handler, and again after each raise that waited
+	crashstate	st;
+	st.sig=sig;
+	st.outer=outer;
+	do {
+		void	(*handler)(int32_t)=_crashhandler[sig];
+
+		// With no handler, pass the exception on, so that Windows ends
+		// the process with the exception code.  A crash signal cannot
+		// be ignored, so SIG_IGN acts as SIG_DFL.
+		if (!handler ||
+			handler==(void(*)(int32_t))SIG_DFL ||
+			handler==(void(*)(int32_t))SIG_IGN) {
+			return EXCEPTION_CONTINUE_SEARCH;
+		}
+
+		st.pending=false;
+		_crashCall(handler,sig,&st);
+	} while (st.pending);
 	return EXCEPTION_CONTINUE_EXECUTION;
+}
+
+void signalhandlerprivate::_crashCall(void (*handler)(int32_t),
+					int32_t sig,
+					crashstate *st) {
+	#ifdef _MSC_VER
+		// track the innermost handler on this thread
+		if (_crashtls!=TLS_OUT_OF_INDEXES) {
+			TlsSetValue(_crashtls,st);
+		}
+
+		// Windows never passes a crash inside the handler to the
+		// unhandled exception filter, so this frame's filter dispatches
+		// it, on the faulting stack.  A function with a __try can hold
+		// no C++ objects.
+		__try {
+			__try {
+				handler(sig);
+			} __except(_crashDispatch(
+					GetExceptionInformation(),st)) {
+			}
+		} __finally {
+			// Pop on an unwind past this frame too, or the next
+			// crash would see a handler that no longer runs.
+			if (_crashtls!=TLS_OUT_OF_INDEXES) {
+				TlsSetValue(_crashtls,st->outer);
+			}
+		}
+	#else
+		handler(sig);
+	#endif
 }
 #endif
 
@@ -695,6 +786,14 @@ bool signalhandler::handleSignal(int32_t signum, signalhandler *oldhandler) {
 				if (oldhandler) {
 					oldhandler->pvt->_handler=prev;
 				}
+
+				// allocate the per-thread handler slot
+				if (signalhandlerprivate::_crashtls==
+						TLS_OUT_OF_INDEXES) {
+					signalhandlerprivate::_crashtls=
+							TlsAlloc();
+				}
+
 				SetUnhandledExceptionFilter(
 					signalhandlerprivate::_crashFilter);
 				return true;
