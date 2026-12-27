@@ -220,7 +220,9 @@ class RUDIMENTS_DLLSPEC process {
 		 *  On Windows, SIGINT sends Ctrl-C and SIGTERM sends
 		 *  Ctrl-Break.  The crash signals, SIGABRT, SIGFPE,
 		 *  SIGILL and SIGSEGV, each raise the matching
-		 *  exception on a new thread in the target.  Other
+		 *  exception on a new thread in the target.  A crash
+		 *  signal sent to the calling process is raised on
+		 *  the calling thread, as raiseSignal() does.  Other
 		 *  signals, except SIGKILL, act like SIGTERM.  A
 		 *  process with Ctrl-C disabled does not get SIGINT.
 		 *  A process that spawn() started normally gets it,
@@ -235,10 +237,10 @@ class RUDIMENTS_DLLSPEC process {
 		 *  does not, so on 32-bit Server 2003, Vista and Server
 		 *  2008 they fail with ENOSYS.
 		 *
-		 *  On Windows, a crash signal can block for up to a
-		 *  second while the thread ends.  If the handler in
-		 *  the target runs longer than that, a small block of
-		 *  memory is left in the target.
+		 *  On Windows, a crash signal sent to another process
+		 *  can block for up to a second while the thread ends.
+		 *  If the handler in the target runs longer than that,
+		 *  a small block of memory is left in the target.
 		 *
 		 *  Returns true on success and false on failure. */
 		static	bool	sendSignal(pid_t processid, int32_t signum);

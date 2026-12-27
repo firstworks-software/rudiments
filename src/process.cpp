@@ -1084,6 +1084,12 @@ bool process::sendSignal(pid_t processid, int32_t signum) {
 			case SIGFPE:
 			case SIGILL:
 			case SIGSEGV:
+				// A send to this process raises the signal on
+				// this thread, as on Unix, so no thread is
+				// made and no wait can run out.
+				if (processid==getProcessId()) {
+					return raiseSignal(signum);
+				}
 				return sendCrashException(processid,
 							crashException(signum));
 			default:

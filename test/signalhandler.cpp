@@ -846,25 +846,63 @@ int32_t crashNestedMode(const char *mode) {
 }
 
 #ifdef _WIN32
-// the thread that ran the handler of a crash-blocked mode
+// the thread that ran the handler of a crash-blocked or crashsendself mode
 volatile DWORD	handlerthread=0;
+#endif
 
+// a crash handler that returns, and notes the thread that it ran on
 void countBlockedSignal(int32_t sig) {
 	crashgot=sig;
 	crashcount++;
-	handlerthread=GetCurrentThreadId();
+	#ifdef _WIN32
+		handlerthread=GetCurrentThreadId();
+	#endif
 }
 
-// unblock every signal
-void unblockAll() {
-	signalset	emptyset;
-	signalmanager::ignoreSignals(&emptyset);
+// a crash handler that is slow, to show that a send waits for it
+void countSlowSignal(int32_t sig) {
+	snooze::microsnooze(1,500000);
+	countBlockedSignal(sig);
 }
 
 // whether the handler of sig ran once, on the calling thread
 bool ranOnceHere(int32_t sig) {
-	return (crashcount==1 && crashgot==sig &&
-			handlerthread==GetCurrentThreadId());
+	#ifdef _WIN32
+		return (crashcount==1 && crashgot==sig &&
+				handlerthread==GetCurrentThreadId());
+	#else
+		// this program has one thread
+		return (crashcount==1 && crashgot==sig);
+	#endif
+}
+
+// The child of a crashsendself-* mode.  A crash signal is sent to this
+// process, and the handler should have run once, on this thread, when the
+// send returns.  Returns 0 if so, and NOSIGNAL if not.
+int32_t crashSendSelfMode(const char *mode) {
+
+	int32_t	sig=modeSignal(mode);
+	bool	sent=false;
+
+	if (!charstring::compare(mode,"crashsendself-long")) {
+
+		// the send should wait for the slow handler
+		setHandler(countSlowSignal,SIGSEGV);
+		sent=process::sendSignal(process::getProcessId(),SIGSEGV);
+		return (sent && ranOnceHere(SIGSEGV))?0:NOSIGNAL;
+	}
+
+	// the send should run the handler
+	setAllHandlers(countBlockedSignal);
+	sent=process::sendSignal(process::getProcessId(),sig);
+	return (sent && ranOnceHere(sig))?0:NOSIGNAL;
+}
+
+#ifdef _WIN32
+// unblock every signal
+void unblockAll() {
+	signalset	emptyset;
+	signalmanager::ignoreSignals(&emptyset);
 }
 
 // The child of a crash-blocked-* mode.  A crash signal is raised or sent
@@ -1323,6 +1361,24 @@ int main(int argc, const char **argv) {
 						SIGABRT,true,0,0));
 		stdoutput.printf("\n");
 
+		stdoutput.printf("crash sent to self...\n");
+		test("SIGSEGV",
+			runChild(cmd.getString(),"crashsendself-segv",
+						0,true,0,0));
+		test("SIGFPE",
+			runChild(cmd.getString(),"crashsendself-fpe",
+						0,true,0,0));
+		test("SIGILL",
+			runChild(cmd.getString(),"crashsendself-ill",
+						0,true,0,0));
+		test("SIGABRT",
+			runChild(cmd.getString(),"crashsendself-abrt",
+						0,true,0,0));
+		test("SIGSEGV, handler takes 1500 ms",
+			runChild(cmd.getString(),"crashsendself-long",
+						0,true,0,0));
+		stdoutput.printf("\n");
+
 		stdoutput.printf("crash in a crash handler...\n");
 		test("SIGFPE handler raises SIGSEGV",
 			runChild(cmd.getString(),"crash-nested-other",
@@ -1580,6 +1636,10 @@ int main(int argc, const char **argv) {
 	} else if (!charstring::compare(mode,"raise-",6)) {
 
 		return raiseMode(mode);
+
+	} else if (!charstring::compare(mode,"crashsendself-",14)) {
+
+		return crashSendSelfMode(mode);
 
 	} else if (!charstring::compare(mode,"crashraise",10) ||
 			!charstring::compare(mode,"crashsend",9)) {
