@@ -25,6 +25,23 @@
 // parent removes it
 #define MARKFILE	"signalhandlermark"
 
+// Both names end with the parent's process id, so that two runs in one
+// directory do not share the files.
+const char *fileName(stringbuffer *name, const char *base, pid_t parentpid) {
+	name->append(base)->append('.')->append((int64_t)parentpid);
+	return name->getString();
+}
+
+// the name of a file, in the parent
+const char *parentFileName(stringbuffer *name, const char *base) {
+	return fileName(name,base,process::getProcessId());
+}
+
+// the name of a file, in the child
+const char *childFileName(stringbuffer *name, const char *base) {
+	return fileName(name,base,process::getParentProcessId());
+}
+
 // the exit code of a child that no signal ended
 #define NOSIGNAL	99
 
@@ -85,8 +102,10 @@ void handleTimeout(int32_t sig) {
 }
 
 bool waitForReady() {
+	stringbuffer	name;
+	parentFileName(&name,READYFILE);
 	for (uint16_t i=0; i<100; i++) {
-		if (file::exists(READYFILE)) {
+		if (file::exists(name.getString())) {
 			return true;
 		}
 		snooze::microsnooze(0,100000);
@@ -101,7 +120,9 @@ bool runChild(const char *cmd,
 			int32_t killedby,
 			int32_t exitstatus) {
 
-	file::remove(READYFILE);
+	stringbuffer	readyname;
+	parentFileName(&readyname,READYFILE);
+	file::remove(readyname.getString());
 
 	// Send the signal to the child alone, never raise it, which on
 	// Windows reaches every process on the console.
@@ -140,7 +161,7 @@ bool runChild(const char *cmd,
 						NULL)==childpid);
 	#endif
 	signalmanager::alarm(0);
-	file::remove(READYFILE);
+	file::remove(readyname.getString());
 	if (!sent || !waited || timedout) {
 		return false;
 	}
@@ -197,19 +218,27 @@ bool runRaiseChild(const char *cmd, const char *mode, int32_t killedby) {
 
 // A child that makes the mark file must also end as the mode expects.
 bool runMarkChild(const char *cmd, const char *mode, int32_t killedby) {
-	file::remove(MARKFILE);
+	stringbuffer	markname;
+	parentFileName(&markname,MARKFILE);
+	file::remove(markname.getString());
 	bool	result=runChild(cmd,mode,0,true,killedby,0);
-	bool	marked=file::exists(MARKFILE);
-	file::remove(MARKFILE);
+	bool	marked=file::exists(markname.getString());
+	file::remove(markname.getString());
 	return (result && marked);
 }
 
 void createReadyFile() {
-	file::createFile(READYFILE,permissions::parsePermString("rw-------"));
+	stringbuffer	name;
+	childFileName(&name,READYFILE);
+	file::createFile(name.getString(),
+			permissions::parsePermString("rw-------"));
 }
 
 void createMarkFile() {
-	file::createFile(MARKFILE,permissions::parsePermString("rw-------"));
+	stringbuffer	name;
+	childFileName(&name,MARKFILE);
+	file::createFile(name.getString(),
+			permissions::parsePermString("rw-------"));
 }
 
 void waitForSignal() {
