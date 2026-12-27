@@ -68,6 +68,7 @@ class signalhandlerprivate {
 			static LONG	_crashpending[NSIG];
 			static DWORD	_crashtls;
 			static LONG	_crashtlslock;
+			static LONG	_crashhandlerlock;
 			static void	_allocCrashTls();
 			static void	_installCrashFilter();
 			static void	_crashDeliver(int32_t sig);
@@ -785,6 +786,7 @@ LONG	signalhandlerprivate::_crashblocked[NSIG]={0};
 LONG	signalhandlerprivate::_crashpending[NSIG]={0};
 DWORD	signalhandlerprivate::_crashtls=TLS_OUT_OF_INDEXES;
 LONG	signalhandlerprivate::_crashtlslock=0;
+LONG	signalhandlerprivate::_crashhandlerlock=0;
 
 void signalhandlerprivate::_allocCrashTls() {
 
@@ -1033,11 +1035,20 @@ bool signalhandler::handleSignal(int32_t signum, signalhandler *oldhandler) {
 			case SIGFPE:
 			case SIGILL:
 			case SIGSEGV:
-				// copy handler, return previous
+				// Swap the handler under a lock, or two
+				// installs at once could both get back the
+				// same previous handler.
+				while (InterlockedExchange(
+						&signalhandlerprivate::
+						_crashhandlerlock,1)) {
+					Sleep(1);
+				}
 				prev=signalhandlerprivate::
 						_crashhandler[signum];
 				signalhandlerprivate::_crashhandler[signum]=
 						pvt->_handler;
+				InterlockedExchange(&signalhandlerprivate::
+						_crashhandlerlock,0);
 				if (oldhandler) {
 					oldhandler->pvt->_handler=prev;
 				}
