@@ -703,9 +703,14 @@ AC_MSG_CHECKING(for sys/epoll.h)
 AC_TRY_COMPILE([#include <sys/epoll.h>],
 [],AC_DEFINE(RUDIMENTS_HAVE_SYS_EPOLL_H, 1, Some systems have sys/epoll.h) AC_MSG_RESULT(yes),AC_MSG_RESULT(no))
 
-AC_MSG_CHECKING(for sys/devpoll.h)
-AC_TRY_COMPILE([#include <sys/devpoll.h>],
+dnl SCO OpenServer 6's /dev/poll reports a full pipe as writable, so a timed
+dnl write blocks; use poll() there instead
+if ( test -z "$SCO_OSR6" )
+then
+	AC_MSG_CHECKING(for sys/devpoll.h)
+	AC_TRY_COMPILE([#include <sys/devpoll.h>],
 [],AC_DEFINE(RUDIMENTS_HAVE_SYS_DEVPOLL_H, 1, Some systems have sys/devpoll.h) AC_MSG_RESULT(yes),AC_MSG_RESULT(no))
+fi
 
 AC_MSG_CHECKING(for port.h)
 AC_TRY_COMPILE([#include <port.h>],

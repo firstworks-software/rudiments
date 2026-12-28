@@ -8232,7 +8232,6 @@ test -z "$sharedlib_from_linklib_cmd" && sharedlib_from_linklib_cmd=$ECHO
 
 
 
-
 if test -n "$ac_tool_prefix"; then
   for ac_prog in ar
   do
@@ -19375,9 +19374,11 @@ printf "%s\n" "no" >&6; }
 fi
 rm -f core conftest.err conftest.$ac_objext conftest.beam conftest.$ac_ext
 
-{ printf "%s\n" "$as_me:${as_lineno-$LINENO}: checking for sys/devpoll.h" >&5
+if ( test -z "$SCO_OSR6" )
+then
+	{ printf "%s\n" "$as_me:${as_lineno-$LINENO}: checking for sys/devpoll.h" >&5
 printf %s "checking for sys/devpoll.h... " >&6; }
-cat confdefs.h - <<_ACEOF >conftest.$ac_ext
+	cat confdefs.h - <<_ACEOF >conftest.$ac_ext
 /* end confdefs.h.  */
 #include <sys/devpoll.h>
 int
@@ -19399,6 +19400,7 @@ else $as_nop
 printf "%s\n" "no" >&6; }
 fi
 rm -f core conftest.err conftest.$ac_objext conftest.beam conftest.$ac_ext
+fi
 
 { printf "%s\n" "$as_me:${as_lineno-$LINENO}: checking for port.h" >&5
 printf %s "checking for port.h... " >&6; }
