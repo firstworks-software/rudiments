@@ -27451,8 +27451,8 @@ printf "%s\n" "no" >&6; }
 fi
 rm -f core conftest.err conftest.$ac_objext conftest.beam conftest.$ac_ext
 
-{ printf "%s\n" "$as_me:${as_lineno-$LINENO}: checking if struct stat contains st_blksize" >&5
-printf %s "checking if struct stat contains st_blksize... " >&6; }
+{ printf "%s\n" "$as_me:${as_lineno-$LINENO}: checking for blksize_t" >&5
+printf %s "checking for blksize_t... " >&6; }
 cat confdefs.h - <<_ACEOF >conftest.$ac_ext
 /* end confdefs.h.  */
 #ifdef RUDIMENTS_HAVE_SYS_TYPES_H
@@ -27467,8 +27467,7 @@ cat confdefs.h - <<_ACEOF >conftest.$ac_ext
 int
 main (void)
 {
-struct stat st;
-blksize_t s=st.st_blksize;
+blksize_t s=0;
   ;
   return 0;
 }
@@ -27519,8 +27518,8 @@ printf "%s\n" "no" >&6; }
 fi
 rm -f core conftest.err conftest.$ac_objext conftest.beam conftest.$ac_ext
 
-{ printf "%s\n" "$as_me:${as_lineno-$LINENO}: checking if struct stat contains st_blocks" >&5
-printf %s "checking if struct stat contains st_blocks... " >&6; }
+{ printf "%s\n" "$as_me:${as_lineno-$LINENO}: checking for blkcnt_t" >&5
+printf %s "checking for blkcnt_t... " >&6; }
 cat confdefs.h - <<_ACEOF >conftest.$ac_ext
 /* end confdefs.h.  */
 #ifdef RUDIMENTS_HAVE_SYS_TYPES_H
@@ -27535,8 +27534,7 @@ cat confdefs.h - <<_ACEOF >conftest.$ac_ext
 int
 main (void)
 {
-struct stat st;
-blkcnt_t b=st.st_blocks;
+blkcnt_t b=0;
   ;
   return 0;
 }

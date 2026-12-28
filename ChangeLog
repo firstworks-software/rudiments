@@ -490,6 +490,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   have the field but no blkcnt_t type
 - fixed file::getBlockSize() to use st_blksize on older unix systems that
   have the field but no blksize_t type
+- fixed the blksize_t and blkcnt_t configure checks to test the type alone
 - fixed process::spawn() on Windows for a bare command whose short name
   is longer than the name
 - fixed file::truncate() retrying on errno -1 instead of EINTR

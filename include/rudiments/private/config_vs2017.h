@@ -376,13 +376,13 @@
 /* Some systems have bind */
 #define RUDIMENTS_HAVE_BIND 1
 
-/* Some systems dont have st_blocks in struct stat */
+/* Some systems dont have blkcnt_t */
 /* #undef RUDIMENTS_HAVE_BLKCNT_T */
 
 /* Some systems have BLKGETSIZE64 */
 /* #undef RUDIMENTS_HAVE_BLKGETSIZE64 */
 
-/* Some systems dont have st_blksize in struct stat */
+/* Some systems dont have blksize_t */
 /* #undef RUDIMENTS_HAVE_BLKSIZE_T */
 
 /* Most systems have bool */

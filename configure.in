@@ -1514,7 +1514,7 @@ AC_TRY_COMPILE([#ifdef RUDIMENTS_HAVE_SYS_TYPES_H
 #endif],
 struct cmsghdr cm; cm.cmsg_len=0;,AC_DEFINE(RUDIMENTS_HAVE_CMSGHDR,1,Some systems have cmsghdr) AC_MSG_RESULT(yes), AC_MSG_RESULT(no))
 
-AC_MSG_CHECKING(if struct stat contains st_blksize)
+AC_MSG_CHECKING(for blksize_t)
 AC_TRY_COMPILE([#ifdef RUDIMENTS_HAVE_SYS_TYPES_H
 	#include <sys/types.h>
 #endif
@@ -1524,8 +1524,7 @@ AC_TRY_COMPILE([#ifdef RUDIMENTS_HAVE_SYS_TYPES_H
 #ifdef RUDIMENTS_HAVE_UNISTD_H
 	#include <unistd.h>
 #endif],
-struct stat st;
-blksize_t s=st.st_blksize;,AC_DEFINE(RUDIMENTS_HAVE_BLKSIZE_T,1,Some systems dont have st_blksize in struct stat) AC_MSG_RESULT(yes), AC_MSG_RESULT(no))
+blksize_t s=0;,AC_DEFINE(RUDIMENTS_HAVE_BLKSIZE_T,1,Some systems dont have blksize_t) AC_MSG_RESULT(yes), AC_MSG_RESULT(no))
 
 dnl older systems have st_blksize but no blksize_t, so check the field alone
 AC_MSG_CHECKING(if struct stat has the st_blksize field)
@@ -1541,7 +1540,7 @@ AC_TRY_COMPILE([#ifdef RUDIMENTS_HAVE_SYS_TYPES_H
 struct stat st;
 long s=(long)st.st_blksize;,AC_DEFINE(RUDIMENTS_HAVE_ST_BLKSIZE,1,Some systems have st_blksize in struct stat) AC_MSG_RESULT(yes), AC_MSG_RESULT(no))
 
-AC_MSG_CHECKING(if struct stat contains st_blocks)
+AC_MSG_CHECKING(for blkcnt_t)
 AC_TRY_COMPILE([#ifdef RUDIMENTS_HAVE_SYS_TYPES_H
 	#include <sys/types.h>
 #endif
@@ -1551,8 +1550,7 @@ AC_TRY_COMPILE([#ifdef RUDIMENTS_HAVE_SYS_TYPES_H
 #ifdef RUDIMENTS_HAVE_UNISTD_H
 	#include <unistd.h>
 #endif],
-struct stat st;
-blkcnt_t b=st.st_blocks;,AC_DEFINE(RUDIMENTS_HAVE_BLKCNT_T,1,Some systems dont have st_blocks in struct stat) AC_MSG_RESULT(yes), AC_MSG_RESULT(no))
+blkcnt_t b=0;,AC_DEFINE(RUDIMENTS_HAVE_BLKCNT_T,1,Some systems dont have blkcnt_t) AC_MSG_RESULT(yes), AC_MSG_RESULT(no))
 
 dnl older systems have st_blocks but no blkcnt_t, so check the field alone
 AC_MSG_CHECKING(if struct stat has the st_blocks field)
