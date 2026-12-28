@@ -224,13 +224,21 @@ class RUDIMENTS_DLLSPEC process {
 		 *  signal sent to the calling process is raised on
 		 *  the calling thread, as raiseSignal() does.  Other
 		 *  signals, except SIGKILL, act like SIGTERM.  A
-		 *  process with Ctrl-C disabled does not get SIGINT.
-		 *  A process that spawn() started normally gets it,
-		 *  because spawn() clears the Ctrl-C disable bit when
-		 *  it can.  Signal 0 checks that the process is
-		 *  running.  For SIGINT, SIGTERM and the crash
-		 *  signals, the sender and the target must have the
-		 *  same bitness.
+		 *  process with Ctrl-C disabled does not get SIGINT,
+		 *  but sendSignal() still returns true.  A process
+		 *  can start with Ctrl-C disabled.  A process started
+		 *  with CREATE_NEW_PROCESS_GROUP has it disabled.  A
+		 *  process that an ssh session starts can have it
+		 *  disabled.  A child that CreateProcess() starts
+		 *  from such a process keeps it disabled.  spawn()
+		 *  clears the Ctrl-C disable bit in the child when it
+		 *  can.  A call to handleSignal() for SIGINT, with a
+		 *  handler other than SIG_IGN, enables Ctrl-C again.
+		 *  This is like Unix, where an ignored signal is
+		 *  inherited and kill() still succeeds.  Signal 0
+		 *  checks that the process is running.  For SIGINT,
+		 *  SIGTERM and the crash signals, the sender and the
+		 *  target must have the same bitness.
 		 *
 		 *  On Windows, SIGINT and SIGTERM need a kernel32 that
 		 *  exports CtrlRoutine.  32-bit Windows before Windows 7

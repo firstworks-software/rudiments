@@ -90,6 +90,11 @@ class RUDIMENTS_DLLSPEC signalmanager {
 		 *  runs in the thread that makes that call.  With
 		 *  no handler or SIG_DFL, a Ctrl-C or Ctrl-Break
 		 *  then ends the process with exit code 0xC000013A.
+		 *  With no SIGINT handler, this is true for Ctrl-C
+		 *  only if Ctrl-C is not disabled.  A process started
+		 *  with CREATE_NEW_PROCESS_GROUP has Ctrl-C disabled,
+		 *  and one that an ssh session starts can have it
+		 *  disabled, as process::sendSignal() describes.
 		 *
 		 *  Returns true on success and false on failure. */
 		static	bool	ignoreSignals(signalset *sset);
@@ -171,12 +176,16 @@ class RUDIMENTS_DLLSPEC signalhandler : public object {
 		 *
 		 *  On Windows, SIGINT is Ctrl-C and SIGTERM is
 		 *  Ctrl-Break.  For either, a SIG_DFL handler lets
-		 *  the event end the process, as if no handler was
-		 *  set, and SIG_IGN ignores it.  An event that comes
-		 *  while its handler runs waits until the handler
-		 *  returns, as on Unix.  A call in the handler to
-		 *  ignoreSignals() or waitForSignals(), with a mask
-		 *  that does not block the signal, runs it at once.
+		 *  the event end the process, and SIG_IGN ignores it.
+		 *  A SIGINT handler other than SIG_IGN (SIG_DFL too)
+		 *  enables Ctrl-C.  With no handler, a Ctrl-C ends
+		 *  the process only if Ctrl-C is not disabled, as
+		 *  process::sendSignal() describes.  An event that
+		 *  comes while its handler runs waits until the
+		 *  handler returns, as on Unix.  A call in the
+		 *  handler to ignoreSignals() or waitForSignals(),
+		 *  with a mask that does not block the signal, runs
+		 *  it at once.
 		 *  For SIGABRT,
 		 *  SIGFPE, SIGILL and SIGSEGV, SIG_IGN acts as
 		 *  SIG_DFL.
@@ -193,12 +202,16 @@ class RUDIMENTS_DLLSPEC signalhandler : public object {
 		 *
 		 *  On Windows, SIGINT is Ctrl-C and SIGTERM is
 		 *  Ctrl-Break.  For either, a SIG_DFL handler lets
-		 *  the event end the process, as if no handler was
-		 *  set, and SIG_IGN ignores it.  An event that comes
-		 *  while its handler runs waits until the handler
-		 *  returns, as on Unix.  A call in the handler to
-		 *  ignoreSignals() or waitForSignals(), with a mask
-		 *  that does not block the signal, runs it at once.
+		 *  the event end the process, and SIG_IGN ignores it.
+		 *  A SIGINT handler other than SIG_IGN (SIG_DFL too)
+		 *  enables Ctrl-C.  With no handler, a Ctrl-C ends
+		 *  the process only if Ctrl-C is not disabled, as
+		 *  process::sendSignal() describes.  An event that
+		 *  comes while its handler runs waits until the
+		 *  handler returns, as on Unix.  A call in the
+		 *  handler to ignoreSignals() or waitForSignals(),
+		 *  with a mask that does not block the signal, runs
+		 *  it at once.
 		 *  For SIGABRT,
 		 *  SIGFPE, SIGILL and SIGSEGV, SIG_IGN acts as
 		 *  SIG_DFL.
