@@ -818,16 +818,16 @@ static void printfErrorTests() {
 		}
 		const wchar_t	*wide=L"\x00e9";
 		const char	*narrow="h\xc3\xa9llo|\0|x";
-		bool		multibyte=setUtf8CType();
+		bool		ismultibyte=setUtf8CType();
 		#ifdef _WIN32
 		// a character that takes 2 bytes in a double-byte code page
-		if (!multibyte && locale::setCType(".932")) {
+		if (!ismultibyte && locale::setCType(".932")) {
 			wide=L"\x3042";
 			narrow="h\x82\xa0llo|\0|x";
-			multibyte=true;
+			ismultibyte=true;
 		}
 		#endif
-		if (multibyte) {
+		if (ismultibyte) {
 			filedescriptor	readfd;
 			failfd		writefd(0);
 			test("multibyte null, create pipe",
@@ -2919,20 +2919,27 @@ extern "C" ssize_t read(int fd, void *buf, size_t count) {
 // definition.
 static int	failmapfd=-1;
 
-typedef void	*(*mmapfunc_t)(void *,size_t,int,int,int,off_t);
+// some systems declare mmap() with caddr_t, as they do munmap()
+#ifdef RUDIMENTS_HAVE_MUNMAP_CADDR_T
+	#define MMAP_ADDR_T	caddr_t
+#else
+	#define MMAP_ADDR_T	void *
+#endif
 
-extern "C" void *mmap(void *addr, size_t length, int prot,
+typedef MMAP_ADDR_T	(*mmapfunc_t)(MMAP_ADDR_T,size_t,int,int,int,off_t);
+
+extern "C" MMAP_ADDR_T mmap(MMAP_ADDR_T addr, size_t length, int prot,
 				int flags, int fd, off_t offset) {
 	if (failmapfd!=-1 && fd==failmapfd) {
 		error::setErrorNumber(ENODEV);
-		return MAP_FAILED;
+		return (MMAP_ADDR_T)MAP_FAILED;
 	}
 	static mmapfunc_t	realmmap=NULL;
 	if (!realmmap) {
 		realmmap=(mmapfunc_t)nextFileSymbol("mmap","mmap64");
 		if (!realmmap) {
 			error::setErrorNumber(ENOSYS);
-			return MAP_FAILED;
+			return (MMAP_ADDR_T)MAP_FAILED;
 		}
 	}
 	return realmmap(addr,length,prot,flags,fd,offset);
