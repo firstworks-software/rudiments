@@ -176,6 +176,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - removed configure tests for fdopen, vdprintf, CreateNamedPipe, and the FILE descriptor member
 
 ### Fixed
+- fixed the file test's partial write timeout check on systems whose pipes
+  hold other than 4096 bytes
 - fixed the file test to compile on Solaris 2.6 with gcc 2.95.3, where
   multibyte is a macro and mmap() takes caddr_t
 - fixed a closed file keeping its own locks on Windows: file now overrides

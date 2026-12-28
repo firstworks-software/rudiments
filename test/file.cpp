@@ -1622,20 +1622,39 @@ static void partialWriteTests() {
 			readfd.read(filler,sizeof(filler))==
 						(ssize_t)sizeof(filler));
 
-		// write more than there is room for
+		// Write more than there is room for.  The room left after the
+		// fill depends on the platform, so the count is checked against
+		// what the pipe holds afterwards.
 		char	buf[8192];
 		bytestring::set(buf,'y',sizeof(buf));
 		size_t	before=writefd.getWritten();
+		ssize_t	partial=writefd.write(buf,sizeof(buf),0,1000);
 		test("partial timeout, write 8192",
-			writefd.write(buf,sizeof(buf),0,1000)==4096);
+			partial>0 && partial<(ssize_t)sizeof(buf));
 		test("partial timeout, written",
-				writefd.getWritten()-before==4096);
+				writefd.getWritten()-before==(size_t)partial);
 
 		// write to the full pipe
 		test("full timeout, write 8192",
 			writefd.write(buf,sizeof(buf),0,1000)==RESULT_TIMEOUT);
 		test("full timeout, written",
-				writefd.getWritten()-before==4096);
+				writefd.getWritten()-before==(size_t)partial);
+
+		// drain the pipe
+		test("partial timeout, close",writefd.close());
+		size_t	rest=before-sizeof(filler);
+		size_t	drained=0;
+		bool	inorder=true;
+		while ((result=readfd.read(buf,sizeof(buf)))>0) {
+			for (ssize_t i=0; i<result; i++) {
+				if (buf[i]!=((drained<rest)?'x':'y')) {
+					inorder=false;
+				}
+				drained++;
+			}
+		}
+		test("partial timeout, pipe holds x's then y's",
+			inorder && drained==rest+(size_t)partial);
 	}
 	#endif
 	stdoutput.printf("\n");
