@@ -3,9 +3,9 @@ dnl if it does, then WERROR="-Werror" is set
 dnl if it does not, then WERROR="" is set
 AC_DEFUN([FW_CHECK_OVERRIDE_WERROR],
 [
-dnl disable -Werror on Haiku, Minix, and Ultrix as their header files throw
-dnl warnings and on mingw32 as the regex.cpp file has unused variables that
-dnl are hard to fix
+dnl disable -Werror on Haiku, Minix, Ultrix and Solaris 2.6 as their header
+dnl files throw warnings and on mingw32 as the regex.cpp file has unused
+dnl variables that are hard to fix
 if ( test -n "$WERROR" )
 then
 	AC_MSG_CHECKING(whether to override -Werror)
@@ -23,6 +23,10 @@ then
 			WERROR=""
 			;;
 		*mingw32* )
+			AC_MSG_RESULT(yes)
+			WERROR=""
+			;;
+		solaris2.6 )
 			AC_MSG_RESULT(yes)
 			WERROR=""
 			;;

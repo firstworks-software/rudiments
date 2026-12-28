@@ -18744,6 +18744,11 @@ printf "%s\n" "yes" >&6; }
 printf "%s\n" "yes" >&6; }
 			WERROR=""
 			;;
+		solaris2.6 )
+			{ printf "%s\n" "$as_me:${as_lineno-$LINENO}: result: yes" >&5
+printf "%s\n" "yes" >&6; }
+			WERROR=""
+			;;
 		*)
 			{ printf "%s\n" "$as_me:${as_lineno-$LINENO}: result: no" >&5
 printf "%s\n" "no" >&6; }
